@@ -1,0 +1,1033 @@
+export type MediaType = 'youtube' | 'facebook' | 'local-media' | 'media';
+
+export interface MediaUrlData {
+  url: string;
+  shortUrl?: string;
+  title?: string;
+  mediaType: MediaType;
+}
+
+export interface MediaTimestampData {
+  timestamp: string;
+  seconds: number;
+  mediaType: MediaType;
+}
+
+export type MediaResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string };
+
+export function formatTimestamp(totalSeconds: number): string {
+  const clamped = Math.max(0, totalSeconds);
+  const hours = Math.floor(clamped / 3600);
+  const minutes = Math.floor((clamped % 3600) / 60);
+  const seconds = Math.floor(clamped % 60);
+  const milliseconds = Math.floor((clamped % 1) * 1000);
+
+  const pad = (n: number, z = 2) => String(n).padStart(z, '0');
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}.${pad(milliseconds, 3)}`;
+}
+
+export function cleanYouTubeTitle(rawTitle?: string): string {
+  if (!rawTitle) return '';
+  let title = rawTitle
+    .replace(/^\(\d+\+?\)\s*/, '')
+    .replace(/\s*-\s*YouTube$/i, '')
+    .replace(/\s*\|\s*YouTube$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  title = title
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+
+  return title;
+}
+
+export function extractYouTubeVideoId(rawUrl?: string): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  try {
+    const urlStr = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const url = new URL(urlStr);
+    const host = url.hostname.toLowerCase().replace(/^(www\.|m\.)/, '');
+
+    if (host === 'youtu.be') {
+      const id = url.pathname.slice(1).split('/')[0]?.split('?')[0];
+      if (id && /^[a-zA-Z0-9_-]+$/.test(id)) return id;
+    }
+
+    if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+      const v = url.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]+$/.test(v)) return v;
+
+      const shortsMatch = url.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]+)/);
+      if (shortsMatch) return shortsMatch[1];
+
+      const liveMatch = url.pathname.match(/^\/live\/([a-zA-Z0-9_-]+)/);
+      if (liveMatch) return liveMatch[1];
+
+      const embedMatch = url.pathname.match(/^\/embed\/([a-zA-Z0-9_-]+)/);
+      if (embedMatch) return embedMatch[1];
+    }
+  } catch {
+    // Fall back to regex parsing
+  }
+
+  const regexMatch = trimmed.match(
+    /(?:youtu\.be\/|youtube\.com\/(?:watch\?[^\s<]*v=|shorts\/|live\/|embed\/))([a-zA-Z0-9_-]{11})/
+  );
+  return regexMatch ? regexMatch[1] : null;
+}
+
+export function isYouTubeUrl(url?: string): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'www.youtube.com' ||
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'youtu.be' ||
+      host.endsWith('.youtube.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isFacebookUrl(url?: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  try {
+    const urlStr = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(urlStr);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'facebook.com' ||
+      host === 'www.facebook.com' ||
+      host === 'm.facebook.com' ||
+      host === 'web.facebook.com' ||
+      host.endsWith('.facebook.com') ||
+      host === 'fb.watch' ||
+      host.endsWith('.fb.watch')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function cleanFacebookUrl(rawUrl: string): string {
+  try {
+    const urlStr = /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`;
+    const url = new URL(urlStr);
+    const host = url.hostname.toLowerCase();
+    if (host.endsWith('facebook.com')) {
+      url.hostname = 'www.facebook.com';
+    }
+    url.protocol = 'https:';
+
+    const trackingParams = [
+      'fbclid', 'ref', 'mibextid', 'rdid', '__tn__', '__cft__',
+      'notif_t', 'notif_id', 'comment_id', 'reply_comment_id',
+      'paipv', 'eav', 'fs', 's', 'checkpoint_src', 'sfnsn',
+      '__xts__', 'set',
+    ];
+    for (const param of trackingParams) {
+      url.searchParams.delete(param);
+    }
+    const keysToDelete: string[] = [];
+    url.searchParams.forEach((_, key) => {
+      if (key.startsWith('__') || key.startsWith('utm_')) {
+        keysToDelete.push(key);
+      }
+    });
+    for (const key of keysToDelete) {
+      url.searchParams.delete(key);
+    }
+
+    const reelMatch = url.pathname.match(/\/(?:reel|reels)\/([a-zA-Z0-9_-]+)/);
+    if (reelMatch && reelMatch[1]) {
+      return `https://www.facebook.com/reel/${reelMatch[1]}`;
+    }
+
+    const shareReelMatch = url.pathname.match(/\/share\/r\/([a-zA-Z0-9_-]+)/);
+    if (shareReelMatch && shareReelMatch[1]) {
+      return `https://www.facebook.com/reel/${shareReelMatch[1]}`;
+    }
+
+    const v = url.searchParams.get('v');
+    if (v && /^\d+$/.test(v)) {
+      return `https://www.facebook.com/watch/?v=${v}`;
+    }
+
+    const videoMatch = url.pathname.match(/\/videos\/([a-zA-Z0-9_-]+)/);
+    if (videoMatch && videoMatch[1]) {
+      return `https://www.facebook.com/watch/?v=${videoMatch[1]}`;
+    }
+
+    return url.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function detectMediaTypeFromUrl(url?: string): MediaType | null {
+  if (!url) return null;
+  if (isYouTubeUrl(url)) return 'youtube';
+  if (isFacebookUrl(url)) return 'facebook';
+  if (url.startsWith('file://')) return 'local-media';
+  return null;
+}
+
+function cleanGenericTitle(rawTitle?: string): string {
+  return (rawTitle || '').replace(/\s*-\s*Google Chrome$/i, '').trim();
+}
+
+export async function extractMediaUrlFromTab(tab: chrome.tabs.Tab): Promise<MediaResult<MediaUrlData>> {
+  if (!tab || typeof tab.id !== 'number') {
+    return { ok: false, error: 'No active tab found in selected Chrome window' };
+  }
+
+  const tabId = tab.id;
+  const tabUrl = tab.url || '';
+
+  if (isYouTubeUrl(tabUrl)) {
+    let videoId = extractYouTubeVideoId(tabUrl);
+    let videoTitle = cleanYouTubeTitle(tab.title);
+
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const player = document.querySelector('#movie_player') as { getVideoData?: () => { video_id?: string; title?: string } } | null;
+          let id: string | null = null;
+          let title: string | null = null;
+          if (player && typeof player.getVideoData === 'function') {
+            const data = player.getVideoData();
+            id = data?.video_id || null;
+            title = data?.title || null;
+          }
+
+          if (!title) {
+            const h1 = document.querySelector('h1.ytd-watch-metadata yt-formatted-string, ytd-watch-metadata h1');
+            title = h1?.textContent?.trim() || null;
+          }
+
+          if (!title) {
+            title = document.title.replace(/^\(\d+\+?\)\s*/, '').replace(/\s*-\s*YouTube$/i, '').trim();
+          }
+
+          const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href');
+          return {
+            id,
+            title,
+            canonical,
+            href: window.location.href,
+            docTitle: document.title,
+          };
+        },
+      });
+
+      const pageData = results?.[0]?.result;
+      if (pageData) {
+        if (!videoId && pageData.id) {
+          videoId = pageData.id;
+        }
+        if (!videoId && pageData.canonical) {
+          videoId = extractYouTubeVideoId(pageData.canonical);
+        }
+        if (!videoId && pageData.href) {
+          videoId = extractYouTubeVideoId(pageData.href);
+        }
+
+        if (pageData.title) {
+          videoTitle = cleanYouTubeTitle(pageData.title);
+        } else if (pageData.docTitle && !videoTitle) {
+          videoTitle = cleanYouTubeTitle(pageData.docTitle);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to query YouTube tab data:', err);
+    }
+
+    if (!videoId) {
+      return { ok: false, error: 'No YouTube video detected in current tab' };
+    }
+
+    const shortUrl = `youtu.be/${videoId}`;
+    return {
+      ok: true,
+      data: {
+        url: `https://${shortUrl}`,
+        shortUrl,
+        title: videoTitle || undefined,
+        mediaType: 'youtube',
+      },
+    };
+  }
+
+  if (isFacebookUrl(tabUrl)) {
+    let targetUrl = tabUrl;
+
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const reelPathMatch = window.location.pathname.match(/\/(?:reel|reels)\/([a-zA-Z0-9_-]+)/);
+          if (reelPathMatch && reelPathMatch[1]) {
+            return `https://www.facebook.com/reel/${reelPathMatch[1]}`;
+          }
+
+          const videos = Array.from(document.querySelectorAll('video')) as HTMLVideoElement[];
+          let activeVideo: HTMLVideoElement | null = videos.find((v) => !v.paused && v.currentTime > 0) || null;
+          if (!activeVideo && videos.length > 0) {
+            const viewCenterX = window.innerWidth / 2;
+            const viewCenterY = window.innerHeight / 2;
+            let bestScore = -Infinity;
+            for (const v of videos) {
+              const rect = v.getBoundingClientRect();
+              const visibleWidth = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
+              const visibleHeight = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
+              const visibleArea = visibleWidth * visibleHeight;
+              if (visibleArea <= 0) continue;
+              const distFromCenter = Math.hypot(
+                rect.left + rect.width / 2 - viewCenterX,
+                rect.top + rect.height / 2 - viewCenterY
+              );
+              let score = visibleArea - distFromCenter * 50;
+              if (v.currentTime > 0) score += 50000;
+              if (score > bestScore) {
+                bestScore = score;
+                activeVideo = v;
+              }
+            }
+          }
+
+          if (activeVideo) {
+            let el: HTMLElement | null = activeVideo;
+            while (el && el !== document.body) {
+              const reelAnchor = el.querySelector(
+                'a[href*="/reel/"], a[href*="/reels/"], a[href*="/share/r/"]'
+              ) as HTMLAnchorElement | null;
+              if (reelAnchor && reelAnchor.href) return reelAnchor.href;
+
+              const videoAnchor = el.querySelector(
+                'a[href*="/watch/"], a[href*="/videos/"], a[href*="/posts/"], a[href*="permalink.php"], a[href*="story.php"]'
+              ) as HTMLAnchorElement | null;
+              if (videoAnchor && videoAnchor.href) return videoAnchor.href;
+
+              el = el.parentElement;
+            }
+          }
+
+          const dialog = document.querySelector('div[role="dialog"]');
+          if (dialog) {
+            const permalink = dialog.querySelector(
+              'a[href*="/reel/"], a[href*="/reels/"], a[href*="/watch/"], a[href*="/videos/"], a[href*="/posts/"], a[href*="permalink.php"], a[href*="story.php"]'
+            ) as HTMLAnchorElement | null;
+            if (permalink && permalink.href) return permalink.href;
+          }
+
+          const reelAnchors = Array.from(
+            document.querySelectorAll('a[href*="/reel/"], a[href*="/reels/"]')
+          ) as HTMLAnchorElement[];
+          for (const a of reelAnchors) {
+            const rect = a.getBoundingClientRect();
+            if (rect.top >= -200 && rect.top <= window.innerHeight) {
+              return a.href;
+            }
+          }
+
+          const articles = Array.from(document.querySelectorAll('div[role="article"]')) as HTMLElement[];
+          for (const art of articles) {
+            const rect = art.getBoundingClientRect();
+            if (rect.top >= -100 && rect.top <= window.innerHeight / 2) {
+              const anchor = art.querySelector(
+                'a[href*="/posts/"], a[href*="/videos/"], a[href*="/reel/"], a[href*="/watch/"], a[href*="permalink.php"], a[href*="story.php"]'
+              ) as HTMLAnchorElement | null;
+              if (anchor && anchor.href) return anchor.href;
+            }
+          }
+
+          const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href');
+          const ogUrl = document.querySelector('meta[property="og:url"]')?.getAttribute('content');
+          return canonical || ogUrl || window.location.href;
+        },
+      });
+
+      const pageUrl = results?.[0]?.result;
+      if (pageUrl && typeof pageUrl === 'string') {
+        targetUrl = pageUrl;
+      }
+    } catch (err) {
+      console.error('Failed to query Facebook tab data:', err);
+    }
+
+    if (!targetUrl || targetUrl === 'https://www.facebook.com/' || targetUrl === 'https://www.facebook.com') {
+      return { ok: false, error: 'No Facebook video or post detected in current tab' };
+    }
+
+    return {
+      ok: true,
+      data: {
+        url: cleanFacebookUrl(targetUrl),
+        mediaType: 'facebook',
+      },
+    };
+  }
+
+  if (tabUrl.startsWith('file://')) {
+    let title = cleanGenericTitle(tab.title);
+    if (!title) {
+      try {
+        const pathname = new URL(tabUrl).pathname;
+        const decoded = decodeURIComponent(pathname);
+        const parts = decoded.split('/');
+        title = parts[parts.length - 1] || '';
+      } catch {
+        const parts = decodeURIComponent(tabUrl).split('/');
+        title = parts[parts.length - 1] || '';
+      }
+    }
+
+    return {
+      ok: true,
+      data: {
+        url: tabUrl,
+        title: title || undefined,
+        mediaType: 'local-media',
+      },
+    };
+  }
+
+  // Generic web page: try inspecting for HTML5 video/audio
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const media = (document.querySelector('video') ||
+          document.querySelector('audio')) as HTMLMediaElement | null;
+        if (!media) return null;
+        const rawSrc = media.currentSrc || media.src || '';
+        const src =
+          rawSrc && !rawSrc.startsWith('blob:') && !rawSrc.startsWith('data:')
+            ? rawSrc
+            : window.location.href;
+        return {
+          src,
+          title: document.title,
+        };
+      },
+    });
+
+    const info = results?.[0]?.result;
+    if (info && info.src) {
+      const title = cleanGenericTitle(info.title || tab.title);
+      return {
+        ok: true,
+        data: {
+          url: info.src,
+          title: title || undefined,
+          mediaType: info.src.startsWith('file://') ? 'local-media' : 'media',
+        },
+      };
+    }
+  } catch {
+    // Scripting not permitted on arbitrary host: fall back to http(s) tab URL
+    if (/^https?:\/\//i.test(tabUrl)) {
+      const title = cleanGenericTitle(tab.title);
+      return {
+        ok: true,
+        data: {
+          url: tabUrl,
+          title: title || undefined,
+          mediaType: 'media',
+        },
+      };
+    }
+  }
+
+  return { ok: false, error: 'No media detected in current tab' };
+}
+
+export async function extractMediaTimestampFromTab(
+  tab: chrome.tabs.Tab
+): Promise<MediaResult<MediaTimestampData>> {
+  if (!tab || typeof tab.id !== 'number') {
+    return { ok: false, error: 'No active tab found in selected Chrome window' };
+  }
+
+  const tabId = tab.id;
+  const tabUrl = tab.url || '';
+  const onYouTube = isYouTubeUrl(tabUrl);
+  const onFacebook = isFacebookUrl(tabUrl);
+  const onLocalFile = tabUrl.startsWith('file://');
+
+  if (onLocalFile) {
+    const isAllowed = await chrome.extension.isAllowedFileSchemeAccess().catch(() => false);
+    if (!isAllowed) {
+      return {
+        ok: false,
+        error: 'Enable "Allow access to file URLs" for Swift Jot in chrome://extensions',
+      };
+    }
+  }
+
+  let currentTime: number | null = null;
+  const mediaType: MediaType = onYouTube
+    ? 'youtube'
+    : onFacebook
+      ? 'facebook'
+      : onLocalFile
+        ? 'local-media'
+        : 'media';
+
+  try {
+    if (onYouTube) {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const video = (document.querySelector('video.html5-main-video') ||
+            document.querySelector('video')) as HTMLVideoElement | null;
+          if (!video) return null;
+          return video.currentTime;
+        },
+      });
+      currentTime = results?.[0]?.result ?? null;
+    } else if (onFacebook) {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const videos = Array.from(document.querySelectorAll('video')) as HTMLVideoElement[];
+          if (videos.length === 0) return null;
+          if (videos.length === 1) return videos[0].currentTime;
+
+          const playing = videos.find((v) => !v.paused && v.currentTime > 0);
+          if (playing) return playing.currentTime;
+
+          const dialogVideo = document.querySelector('div[role="dialog"] video') as HTMLVideoElement | null;
+          if (dialogVideo) {
+            const rect = dialogVideo.getBoundingClientRect();
+            if (rect.width > 50 && rect.height > 50 && rect.bottom > 0 && rect.top < window.innerHeight) {
+              return dialogVideo.currentTime;
+            }
+          }
+
+          const viewCenterX = window.innerWidth / 2;
+          const viewCenterY = window.innerHeight / 2;
+          let bestVideo: HTMLVideoElement | null = null;
+          let bestScore = -Infinity;
+
+          for (const v of videos) {
+            const rect = v.getBoundingClientRect();
+            const visibleWidth = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
+            const visibleHeight = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
+            const visibleArea = visibleWidth * visibleHeight;
+            if (visibleArea <= 0) continue;
+
+            const vidCenterX = rect.left + rect.width / 2;
+            const vidCenterY = rect.top + rect.height / 2;
+            const distFromCenter = Math.hypot(vidCenterX - viewCenterX, vidCenterY - viewCenterY);
+
+            let score = visibleArea - distFromCenter * 50;
+            if (v.currentTime > 0) score += 50000;
+            if (!v.paused) score += 500000;
+
+            if (score > bestScore) {
+              bestScore = score;
+              bestVideo = v;
+            }
+          }
+
+          return bestVideo ? bestVideo.currentTime : (videos[0] ? videos[0].currentTime : null);
+        },
+      });
+      currentTime = results?.[0]?.result ?? null;
+    } else {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const mediaElements = Array.from(
+            document.querySelectorAll('video, audio')
+          ) as HTMLMediaElement[];
+          if (mediaElements.length === 0) return null;
+
+          const playing = mediaElements.find((m) => !m.paused && m.currentTime > 0);
+          if (playing) return playing.currentTime;
+
+          const progressing = mediaElements.find((m) => m.currentTime > 0);
+          if (progressing) return progressing.currentTime;
+
+          return mediaElements[0].currentTime;
+        },
+      });
+      currentTime = results?.[0]?.result ?? null;
+    }
+  } catch (err) {
+    console.error('Failed to extract media timestamp:', err);
+    return {
+      ok: false,
+      error: 'Cannot read video timestamp from this tab (script access is enabled for YouTube, Facebook, and local media files)',
+    };
+  }
+
+  if (typeof currentTime !== 'number' || Number.isNaN(currentTime)) {
+    return { ok: false, error: 'No video or audio player found in current tab' };
+  }
+
+  return {
+    ok: true,
+    data: {
+      timestamp: formatTimestamp(currentTime),
+      seconds: currentTime,
+      mediaType,
+    },
+  };
+}
+
+export interface LoopControlParams {
+  posA: number | null;
+  posB: number | null;
+  isLooping: boolean;
+}
+
+export interface PlayPauseData {
+  isPlaying: boolean;
+  currentTime: number;
+}
+
+export interface RewindData {
+  newTime: number;
+  timestamp: string;
+}
+
+export interface PlaybackStatusData {
+  hasMedia: boolean;
+  isPlaying: boolean;
+  currentTime: number | null;
+}
+
+async function checkFileAccessIfNeeded(tabUrl: string): Promise<string | null> {
+  if (!tabUrl.startsWith('file://')) return null;
+  const isAllowed = await chrome.extension.isAllowedFileSchemeAccess().catch(() => false);
+  if (!isAllowed) {
+    return 'Enable "Allow access to file URLs" for Swift Jot in chrome://extensions';
+  }
+  return null;
+}
+
+export async function seekMediaInTab(
+  tab: chrome.tabs.Tab,
+  targetSeconds: number
+): Promise<MediaResult<{ seconds: number; timestamp: string }>> {
+  if (!tab || typeof tab.id !== 'number') {
+    return { ok: false, error: 'No active tab found in selected Chrome window' };
+  }
+
+  const tabUrl = tab.url || '';
+  const fileErr = await checkFileAccessIfNeeded(tabUrl);
+  if (fileErr) return { ok: false, error: fileErr };
+
+  const onYouTube = isYouTubeUrl(tabUrl);
+  const onFacebook = isFacebookUrl(tabUrl);
+  const clampedTarget = Math.max(0, targetSeconds);
+
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      args: [clampedTarget, onYouTube, onFacebook],
+      func: (seconds: number, isYt: boolean, isFb: boolean) => {
+        function findTargetMedia(): HTMLMediaElement | null {
+          if (isYt) {
+            return (document.querySelector('video.html5-main-video') ||
+              document.querySelector('video')) as HTMLVideoElement | null;
+          }
+          if (isFb) {
+            const videos = Array.from(document.querySelectorAll('video')) as HTMLVideoElement[];
+            if (videos.length === 0) return null;
+            if (videos.length === 1) return videos[0];
+
+            const playing = videos.find((v) => !v.paused && v.currentTime > 0);
+            if (playing) return playing;
+
+            const dialogVideo = document.querySelector('div[role="dialog"] video') as HTMLVideoElement | null;
+            if (dialogVideo) {
+              const rect = dialogVideo.getBoundingClientRect();
+              if (rect.width > 50 && rect.height > 50 && rect.bottom > 0 && rect.top < window.innerHeight) {
+                return dialogVideo;
+              }
+            }
+
+            const viewCenterX = window.innerWidth / 2;
+            const viewCenterY = window.innerHeight / 2;
+            let best: HTMLVideoElement | null = null;
+            let bestScore = -Infinity;
+            for (const v of videos) {
+              const rect = v.getBoundingClientRect();
+              const visibleWidth = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
+              const visibleHeight = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
+              const visibleArea = visibleWidth * visibleHeight;
+              if (visibleArea <= 0) continue;
+              const distFromCenter = Math.hypot(
+                rect.left + rect.width / 2 - viewCenterX,
+                rect.top + rect.height / 2 - viewCenterY
+              );
+              let score = visibleArea - distFromCenter * 50;
+              if (v.currentTime > 0) score += 50000;
+              if (!v.paused) score += 500000;
+              if (score > bestScore) {
+                bestScore = score;
+                best = v;
+              }
+            }
+            return best || videos[0] || null;
+          }
+
+          const all = Array.from(document.querySelectorAll('video, audio')) as HTMLMediaElement[];
+          if (all.length === 0) return null;
+          return (
+            all.find((m) => !m.paused && m.currentTime > 0) ||
+            all.find((m) => m.currentTime > 0) ||
+            all[0]
+          );
+        }
+
+        const media = findTargetMedia();
+        if (!media) return { success: false, reason: 'No media player found in tab' };
+
+        const maxDur = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : Infinity;
+        const clamped = Math.min(Math.max(0, seconds), maxDur);
+        media.currentTime = clamped;
+        media.dispatchEvent(new Event('seeking', { bubbles: true }));
+        media.dispatchEvent(new Event('seeked', { bubbles: true }));
+        media.dispatchEvent(new Event('timeupdate', { bubbles: true }));
+        return { success: true, currentTime: media.currentTime };
+      },
+    });
+
+    const res = results?.[0]?.result;
+    if (!res || !res.success || typeof res.currentTime !== 'number') {
+      return { ok: false, error: res?.reason || 'No media player found in current tab' };
+    }
+
+    return {
+      ok: true,
+      data: {
+        seconds: res.currentTime,
+        timestamp: formatTimestamp(res.currentTime),
+      },
+    };
+  } catch (err) {
+    console.error('Failed to seek media in tab:', err);
+    return {
+      ok: false,
+      error: 'Cannot seek media in this tab (script access is enabled for YouTube, Facebook, and local media files)',
+    };
+  }
+}
+
+export async function rewindMediaInTab(
+  tab: chrome.tabs.Tab,
+  rewindSeconds: number,
+  boundA: number | null
+): Promise<MediaResult<RewindData>> {
+  if (!tab || typeof tab.id !== 'number') {
+    return { ok: false, error: 'No active tab found in selected Chrome window' };
+  }
+
+  const fileErr = await checkFileAccessIfNeeded(tab.url || '');
+  if (fileErr) return { ok: false, error: fileErr };
+
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      args: [boundA, Math.max(0, rewindSeconds)],
+      func: (boundAVal: number | null, rewindAmount: number) => {
+        function findMedia(): HTMLMediaElement | null {
+          const yt = document.querySelector('video.html5-main-video') as HTMLVideoElement | null;
+          if (yt) return yt;
+          const all = Array.from(document.querySelectorAll('video, audio')) as HTMLMediaElement[];
+          if (all.length === 0) return null;
+          return (
+            all.find((m) => !m.paused && m.currentTime > 0) ||
+            all.find((m) => m.currentTime > 0) ||
+            all[0]
+          );
+        }
+
+        const media = findMedia();
+        if (!media) return { success: false, reason: 'No media player found in tab' };
+
+        const minA = boundAVal !== null ? Math.max(boundAVal, 0) : 0;
+        const targetTime = Math.max(media.currentTime - rewindAmount, minA);
+        media.currentTime = targetTime;
+        media.dispatchEvent(new Event('seeking', { bubbles: true }));
+        media.dispatchEvent(new Event('seeked', { bubbles: true }));
+        media.dispatchEvent(new Event('timeupdate', { bubbles: true }));
+        return { success: true, newTime: media.currentTime };
+      },
+    });
+
+    const res = results?.[0]?.result;
+    if (!res || !res.success || typeof res.newTime !== 'number') {
+      return { ok: false, error: res?.reason || 'No media player found in current tab' };
+    }
+
+    return {
+      ok: true,
+      data: {
+        newTime: res.newTime,
+        timestamp: formatTimestamp(res.newTime),
+      },
+    };
+  } catch (err) {
+    console.error('Failed to rewind media in tab:', err);
+    return {
+      ok: false,
+      error: 'Cannot rewind media in this tab (script access is enabled for YouTube, Facebook, and local media files)',
+    };
+  }
+}
+
+export async function playPauseMediaInTab(
+  tab: chrome.tabs.Tab,
+  params: LoopControlParams
+): Promise<MediaResult<PlayPauseData>> {
+  if (!tab || typeof tab.id !== 'number') {
+    return { ok: false, error: 'No active tab found in selected Chrome window' };
+  }
+
+  const fileErr = await checkFileAccessIfNeeded(tab.url || '');
+  if (fileErr) return { ok: false, error: fileErr };
+
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      args: [params.posA, params.posB, params.isLooping],
+      func: (a: number | null, b: number | null, loop: boolean) => {
+        function findMedia(): HTMLMediaElement | null {
+          const yt = document.querySelector('video.html5-main-video') as HTMLVideoElement | null;
+          if (yt) return yt;
+          const all = Array.from(document.querySelectorAll('video, audio')) as HTMLMediaElement[];
+          if (all.length === 0) return null;
+          return (
+            all.find((m) => !m.paused && m.currentTime > 0) ||
+            all.find((m) => m.currentTime > 0) ||
+            all[0]
+          );
+        }
+
+        const media = findMedia();
+        if (!media) return { success: false, reason: 'No media player found in tab' };
+
+        const win = window as unknown as {
+          __swiftJotLoopInterval?: ReturnType<typeof setInterval> | null;
+          __swiftJotVscodeLoopSettings?: { posA: number | null; posB: number | null; isLooping: boolean };
+          __swiftJotVscodeLoopInterval?: ReturnType<typeof setInterval> | null;
+        };
+
+        // Always keep VS Code A-B settings isolated from Chrome popup's __swiftJotLoopSettings
+        win.__swiftJotVscodeLoopSettings = { posA: a, posB: b, isLooping: loop };
+
+        // Clear any previous loop interval (Chrome popup's or VS Code's) so VS Code's A-B bounds take precedence
+        if (win.__swiftJotLoopInterval) {
+          clearInterval(win.__swiftJotLoopInterval);
+          win.__swiftJotLoopInterval = null;
+        }
+        if (win.__swiftJotVscodeLoopInterval) {
+          clearInterval(win.__swiftJotVscodeLoopInterval);
+          win.__swiftJotVscodeLoopInterval = null;
+        }
+
+        if (!media.paused) {
+          media.pause();
+          return { success: true, isPlaying: false, currentTime: media.currentTime };
+        }
+
+        const startA = a !== null ? Math.max(a, 0) : null;
+        const endB = b !== null ? Math.min(b, media.duration || Infinity) : null;
+
+        if (startA !== null) {
+          if (media.currentTime < startA || (endB !== null && media.currentTime >= endB)) {
+            media.currentTime = startA;
+          }
+        }
+
+        const checkBoundary = () => {
+          const s = win.__swiftJotVscodeLoopSettings || { posA: a, posB: b, isLooping: loop };
+          const currA = s.posA !== null ? Math.max(s.posA, 0) : 0;
+          const currB = s.posB !== null ? Math.min(s.posB, media.duration || Infinity) : null;
+          const currLoop = s.isLooping;
+
+          if (currB !== null && media.currentTime >= currB) {
+            if (currLoop) {
+              media.currentTime = currA;
+              media.play().catch(() => {});
+            } else {
+              media.currentTime = currB;
+              media.pause();
+              if (win.__swiftJotVscodeLoopInterval) {
+                clearInterval(win.__swiftJotVscodeLoopInterval);
+                win.__swiftJotVscodeLoopInterval = null;
+              }
+            }
+          } else if (currLoop && media.ended) {
+            media.currentTime = currA;
+            media.play().catch(() => {});
+          }
+        };
+
+        win.__swiftJotVscodeLoopInterval = setInterval(checkBoundary, 35);
+
+        const onMediaPause = () => {
+          if (win.__swiftJotVscodeLoopInterval) {
+            clearInterval(win.__swiftJotVscodeLoopInterval);
+            win.__swiftJotVscodeLoopInterval = null;
+          }
+          media.removeEventListener('pause', onMediaPause);
+        };
+        media.addEventListener('pause', onMediaPause);
+
+        media.play().catch(() => {});
+        return { success: true, isPlaying: true, currentTime: media.currentTime };
+      },
+    });
+
+    const res = results?.[0]?.result;
+    if (!res || !res.success) {
+      return { ok: false, error: res?.reason || 'No media player found in current tab' };
+    }
+
+    return {
+      ok: true,
+      data: {
+        isPlaying: Boolean(res.isPlaying),
+        currentTime: typeof res.currentTime === 'number' ? res.currentTime : 0,
+      },
+    };
+  } catch (err) {
+    console.error('Failed to play/pause media in tab:', err);
+    return {
+      ok: false,
+      error: 'Cannot control playback in this tab (script access is enabled for YouTube, Facebook, and local media files)',
+    };
+  }
+}
+
+export async function syncVscodeLoopInTab(
+  tab: chrome.tabs.Tab,
+  params: LoopControlParams
+): Promise<MediaResult<{ synced: boolean }>> {
+  if (!tab || typeof tab.id !== 'number') {
+    return { ok: false, error: 'No active tab found in selected Chrome window' };
+  }
+
+  const fileErr = await checkFileAccessIfNeeded(tab.url || '');
+  if (fileErr) return { ok: false, error: fileErr };
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      args: [params.posA, params.posB, params.isLooping],
+      func: (a: number | null, b: number | null, loop: boolean) => {
+        const win = window as unknown as {
+          __swiftJotLoopInterval?: ReturnType<typeof setInterval> | null;
+          __swiftJotVscodeLoopSettings?: { posA: number | null; posB: number | null; isLooping: boolean };
+          __swiftJotVscodeLoopInterval?: ReturnType<typeof setInterval> | null;
+        };
+
+        // Update only VS Code's isolated loop settings; never touch Chrome popup's settings
+        win.__swiftJotVscodeLoopSettings = { posA: a, posB: b, isLooping: loop };
+
+        if ((loop || b !== null) && !win.__swiftJotVscodeLoopInterval) {
+          const yt = document.querySelector('video.html5-main-video') as HTMLVideoElement | null;
+          const all = Array.from(document.querySelectorAll('video, audio')) as HTMLMediaElement[];
+          const media = yt || all.find((m) => !m.paused && m.currentTime > 0) || all[0] || null;
+          if (media && !media.paused) {
+            if (win.__swiftJotLoopInterval) {
+              clearInterval(win.__swiftJotLoopInterval);
+              win.__swiftJotLoopInterval = null;
+            }
+            win.__swiftJotVscodeLoopInterval = setInterval(() => {
+              const s = win.__swiftJotVscodeLoopSettings;
+              if (!s) return;
+              const currA = s.posA !== null ? Math.max(s.posA, 0) : 0;
+              const currB = s.posB !== null ? Math.min(s.posB, media.duration || Infinity) : null;
+              if (currB !== null && media.currentTime >= currB) {
+                if (s.isLooping) {
+                  media.currentTime = currA;
+                  media.play().catch(() => {});
+                } else {
+                  media.currentTime = currB;
+                  media.pause();
+                  if (win.__swiftJotVscodeLoopInterval) {
+                    clearInterval(win.__swiftJotVscodeLoopInterval);
+                    win.__swiftJotVscodeLoopInterval = null;
+                  }
+                }
+              } else if (s.isLooping && media.ended) {
+                media.currentTime = currA;
+                media.play().catch(() => {});
+              }
+            }, 35);
+          }
+        }
+      },
+    });
+    return { ok: true, data: { synced: true } };
+  } catch {
+    return { ok: true, data: { synced: false } };
+  }
+}
+
+export async function getPlaybackStatusInTab(
+  tab: chrome.tabs.Tab
+): Promise<MediaResult<PlaybackStatusData>> {
+  if (!tab || typeof tab.id !== 'number') {
+    return { ok: false, error: 'No active tab found in selected Chrome window' };
+  }
+
+  const fileErr = await checkFileAccessIfNeeded(tab.url || '');
+  if (fileErr) return { ok: false, error: fileErr };
+
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const yt = document.querySelector('video.html5-main-video') as HTMLVideoElement | null;
+        if (yt) {
+          return { hasMedia: true, isPlaying: !yt.paused, currentTime: yt.currentTime };
+        }
+        const all = Array.from(document.querySelectorAll('video, audio')) as HTMLMediaElement[];
+        if (all.length === 0) {
+          return { hasMedia: false, isPlaying: false, currentTime: null };
+        }
+        const media =
+          all.find((m) => !m.paused && m.currentTime > 0) ||
+          all.find((m) => m.currentTime > 0) ||
+          all[0];
+        return { hasMedia: true, isPlaying: !media.paused, currentTime: media.currentTime };
+      },
+    });
+
+    const res = results?.[0]?.result;
+    return {
+      ok: true,
+      data: {
+        hasMedia: Boolean(res?.hasMedia),
+        isPlaying: Boolean(res?.isPlaying),
+        currentTime: typeof res?.currentTime === 'number' ? res.currentTime : null,
+      },
+    };
+  } catch {
+    return {
+      ok: true,
+      data: { hasMedia: false, isPlaying: false, currentTime: null },
+    };
+  }
+}

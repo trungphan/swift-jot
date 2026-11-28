@@ -1442,6 +1442,10 @@ class SwiftJotPopup {
 
           const win = window as any;
           win.__swiftJotLoopSettings = { posA: a, posB: b, isLooping: loop };
+          if (win.__swiftJotVscodeLoopInterval) {
+            clearInterval(win.__swiftJotVscodeLoopInterval);
+            win.__swiftJotVscodeLoopInterval = null;
+          }
 
           if (!media.paused) {
             media.pause();
@@ -1607,6 +1611,10 @@ class SwiftJotPopup {
         func: (a: number | null, b: number | null, loop: boolean) => {
           const win = window as any;
           win.__swiftJotLoopSettings = { posA: a, posB: b, isLooping: loop };
+          if (win.__swiftJotVscodeLoopInterval) {
+            clearInterval(win.__swiftJotVscodeLoopInterval);
+            win.__swiftJotVscodeLoopInterval = null;
+          }
 
           if ((loop || b !== null) && !win.__swiftJotLoopInterval) {
             function findMedia(): HTMLMediaElement | null {

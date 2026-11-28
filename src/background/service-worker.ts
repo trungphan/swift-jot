@@ -1,4 +1,9 @@
+import { vsCodeBridge } from './vscode-bridge';
+
+void vsCodeBridge.init();
+
 chrome.runtime.onInstalled.addListener(async (details) => {
+  void vsCodeBridge.init();
   if (details.reason === 'install') {
     console.log('Swift Jot extension successfully installed.');
     await chrome.action.setPopup({ popup: 'src/popup/popup.html' });
@@ -20,6 +25,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  void vsCodeBridge.init();
   const data = (await chrome.storage.local.get('swiftJotWindowState')) as {
     swiftJotWindowState?: string;
   };
@@ -137,6 +143,7 @@ async function openFreelyPositionedWindow(): Promise<chrome.windows.Window | nul
 }
 
 chrome.action.onClicked.addListener(async (tab) => {
+  vsCodeBridge.ensureConnected();
   const data = (await chrome.storage.local.get([
     'swiftJotWindowState',
     'swiftJotDetachedWindowId',
