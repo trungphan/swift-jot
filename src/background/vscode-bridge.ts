@@ -3,6 +3,7 @@ import {
   extractMediaTimestampFromTab,
   extractMediaUrlFromTab,
   getPlaybackStatusInTab,
+  openMediaUrlInWindow,
   playPauseMediaInTab,
   rewindMediaInTab,
   seekMediaInTab,
@@ -59,7 +60,8 @@ type IncomingMessage =
       posB?: number | null;
       isLooping?: boolean;
     }
-  | { type: 'request:getPlaybackStatus'; requestId: string; windowId?: number };
+  | { type: 'request:getPlaybackStatus'; requestId: string; windowId?: number }
+  | { type: 'request:openMediaUrl'; requestId: string; windowId?: number; url: string };
 
 type TabWithLastAccessed = chrome.tabs.Tab & { lastAccessed?: number };
 
@@ -483,6 +485,28 @@ class VsCodeBridge {
       return;
     }
 
+    const requestId = 'requestId' in msg && typeof msg.requestId === 'string' ? msg.requestId : null;
+
+    try {
+      await this.dispatchMessage(msg);
+    } catch (err) {
+      console.error('Swift Jot bridge error handling message:', err);
+      if (requestId) {
+        this.send({
+          type: 'response',
+          requestId,
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unexpected Chrome extension error',
+        });
+      }
+    }
+  }
+
+  private async dispatchMessage(msg: IncomingMessage): Promise<void> {
+    if (msg.type === 'hub:pong') {
+      return;
+    }
+
     if (msg.type === 'request:refreshState') {
       const windows = await this.pushState();
       this.send({
@@ -665,6 +689,30 @@ class VsCodeBridge {
           ? { type: 'response', requestId: msg.requestId, ok: true, data: result.data }
           : { type: 'response', requestId: msg.requestId, ok: false, error: result.error }
       );
+      return;
+    }
+
+    if (msg.type === 'request:openMediaUrl') {
+      const result = await openMediaUrlInWindow(msg.windowId, typeof msg.url === 'string' ? msg.url : '');
+      this.send(
+        result.ok
+          ? { type: 'response', requestId: msg.requestId, ok: true, data: result.data }
+          : { type: 'response', requestId: msg.requestId, ok: false, error: result.error }
+      );
+      return;
+    }
+
+    const unknownMsg = msg as { type?: string; requestId?: string };
+    if (typeof unknownMsg.requestId === 'string') {
+      const errorMsg = !unknownMsg.type
+        ? 'Missing request type — an older VS Code window is hosting the Swift Jot bridge. Update or reload vscode-swift-jot in all VS Code windows.'
+        : `Unsupported request "${String(unknownMsg.type)}". Reload the Swift Jot Chrome extension.`;
+      this.send({
+        type: 'response',
+        requestId: unknownMsg.requestId,
+        ok: false,
+        error: errorMsg,
+      });
     }
   }
 }

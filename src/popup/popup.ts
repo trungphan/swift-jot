@@ -1,3 +1,5 @@
+import { extractMediaUrlFromTab, formatMediaUrlText, normalizeToLocalFileUrl } from '../shared/media';
+
 interface PopupSize {
   width: number;
   height: number;
@@ -89,26 +91,6 @@ function getTimestampAtPosition(text: string, pos: number): string | null {
   return null;
 }
 
-function cleanYouTubeTitle(rawTitle?: string): string {
-  if (!rawTitle) return '';
-  let title = rawTitle
-    .replace(/^\(\d+\+?\)\s*/, '') // Remove "(1) " or "(99+) " notification badges
-    .replace(/\s*-\s*YouTube$/i, '') // Remove "- YouTube"
-    .replace(/\s*\|\s*YouTube$/i, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  // Decode common HTML entities if present from meta tags
-  title = title
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
-
-  return title;
-}
-
 function extractYouTubeVideoId(rawUrl?: string): string | null {
   if (!rawUrl) return null;
   const trimmed = rawUrl.trim();
@@ -187,63 +169,6 @@ function isFacebookUrl(url?: string): boolean {
   }
 }
 
-function cleanFacebookUrl(rawUrl: string): string {
-  try {
-    const urlStr = /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`;
-    const url = new URL(urlStr);
-    let host = url.hostname.toLowerCase();
-    if (host.endsWith('facebook.com')) {
-      url.hostname = 'www.facebook.com';
-    }
-    url.protocol = 'https:';
-
-    const trackingParams = [
-      'fbclid', 'ref', 'mibextid', 'rdid', '__tn__', '__cft__',
-      'notif_t', 'notif_id', 'comment_id', 'reply_comment_id',
-      'paipv', 'eav', 'fs', 's', 'checkpoint_src', 'sfnsn',
-      '__xts__', 'set'
-    ];
-    for (const param of trackingParams) {
-      url.searchParams.delete(param);
-    }
-    const keysToDelete: string[] = [];
-    url.searchParams.forEach((_, key) => {
-      if (key.startsWith('__') || key.startsWith('utm_')) {
-        keysToDelete.push(key);
-      }
-    });
-    for (const key of keysToDelete) {
-      url.searchParams.delete(key);
-    }
-
-    // Reel URLs: /reel/<id>, /reels/<id>, /share/r/<id>
-    const reelMatch = url.pathname.match(/\/(?:reel|reels)\/([a-zA-Z0-9_-]+)/);
-    if (reelMatch && reelMatch[1]) {
-      return `https://www.facebook.com/reel/${reelMatch[1]}`;
-    }
-
-    const shareReelMatch = url.pathname.match(/\/share\/r\/([a-zA-Z0-9_-]+)/);
-    if (shareReelMatch && shareReelMatch[1]) {
-      return `https://www.facebook.com/reel/${shareReelMatch[1]}`;
-    }
-
-    // Video URLs: /watch/?v=<id> or /videos/<id>
-    const v = url.searchParams.get('v');
-    if (v && /^\d+$/.test(v)) {
-      return `https://www.facebook.com/watch/?v=${v}`;
-    }
-
-    const videoMatch = url.pathname.match(/\/videos\/([a-zA-Z0-9_-]+)/);
-    if (videoMatch && videoMatch[1]) {
-      return `https://www.facebook.com/watch/?v=${videoMatch[1]}`;
-    }
-
-    return url.toString();
-  } catch {
-    return rawUrl;
-  }
-}
-
 function getFacebookUrlAtPosition(text: string, pos: number): string | null {
   const urlRegex = /(https?:\/\/[^\s<]+|\b(?:facebook\.com|www\.facebook\.com|m\.facebook\.com|fb\.watch)\/[^\s<]+)/g;
   let match: RegExpExecArray | null;
@@ -279,42 +204,6 @@ function isYouTubeUrl(url?: string): boolean {
 }
 
 const MEDIA_EXTENSIONS = /\.(mp4|webm|ogg|ogv|mov|mkv|m4v|avi|wmv|flv|3gp|ts|mp3|wav|m4a|aac|flac|opus|weba|oga|mid|midi|wma)(?:[?#].*)?$/i;
-
-function normalizeToLocalFileUrl(pathOrUrl: string): string {
-  let trimmed = pathOrUrl.trim().replace(/[.,;:!?)]+$/, '');
-  if (trimmed.startsWith('file:///')) {
-    try {
-      return encodeURI(decodeURI(trimmed));
-    } catch {
-      return trimmed;
-    }
-  }
-  if (trimmed.startsWith('file://')) {
-    try {
-      return encodeURI(decodeURI(trimmed.replace(/^file:\/\//, 'file:///')));
-    } catch {
-      return trimmed.replace(/^file:\/\//, 'file:///');
-    }
-  }
-  // Windows drive letter: C:\path or C:/path
-  if (/^[a-zA-Z]:[/\\]/.test(trimmed)) {
-    const normalizedPath = trimmed.replace(/\\/g, '/');
-    try {
-      return `file:///${encodeURI(decodeURI(normalizedPath))}`;
-    } catch {
-      return `file:///${normalizedPath}`;
-    }
-  }
-  // Unix path: /Users/... or /home/...
-  if (trimmed.startsWith('/')) {
-    try {
-      return `file://${encodeURI(decodeURI(trimmed))}`;
-    } catch {
-      return `file://${trimmed}`;
-    }
-  }
-  return trimmed;
-}
 
 function isLocalMediaUrl(urlOrPath?: string): boolean {
   if (!urlOrPath) return false;
@@ -1426,15 +1315,41 @@ class SwiftJotPopup {
         args: [posA, posB, isLooping],
         func: (a: number | null, b: number | null, loop: boolean) => {
           function findMedia(): HTMLMediaElement | null {
-            const yt = document.querySelector('video.html5-main-video') as HTMLVideoElement | null;
-            if (yt) return yt;
+            const isVisible = (el: Element): boolean => {
+              const rect = el.getBoundingClientRect();
+              if (rect.width <= 10 || rect.height <= 10) return false;
+              if (
+                rect.bottom <= 0 ||
+                rect.top >= window.innerHeight ||
+                rect.right <= 0 ||
+                rect.left >= window.innerWidth
+              ) {
+                return false;
+              }
+              const style = window.getComputedStyle(el);
+              return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+            };
+            if (window.location.pathname.startsWith('/shorts/')) {
+              const activeShorts = [
+                document.querySelector('ytd-reel-video-renderer[is-active] video.html5-main-video'),
+                document.querySelector('ytd-reel-video-renderer[is-active] video'),
+                document.querySelector('#shorts-player video.html5-main-video'),
+                document.querySelector('#shorts-player video'),
+              ].filter(Boolean) as HTMLVideoElement[];
+              for (const v of activeShorts) {
+                if (v.readyState > 0 || v.currentTime > 0 || isVisible(v)) return v;
+              }
+            }
             const all = Array.from(document.querySelectorAll('video, audio')) as HTMLMediaElement[];
             if (all.length === 0) return null;
-            const playing = all.find((m) => !m.paused && m.currentTime > 0);
-            if (playing) return playing;
-            const progress = all.find((m) => m.currentTime > 0);
-            if (progress) return progress;
-            return all[0];
+            return (
+              all.find((m) => !m.paused && !m.ended && m.readyState >= 2 && isVisible(m)) ||
+              all.find((m) => !m.paused && !m.ended && (m.currentTime > 0 || m.readyState >= 2)) ||
+              all.find((m) => isVisible(m) && (m.readyState > 0 || m.currentTime > 0)) ||
+              all.find((m) => m.currentTime > 0) ||
+              all.find((m) => m.readyState > 0) ||
+              all[0]
+            );
           }
 
           const media = findMedia();
@@ -1553,15 +1468,41 @@ class SwiftJotPopup {
         args: [boundA, rewindSecs],
         func: (boundAVal: number | null, rewindAmount: number) => {
           function findMedia(): HTMLMediaElement | null {
-            const yt = document.querySelector('video.html5-main-video') as HTMLVideoElement | null;
-            if (yt) return yt;
+            const isVisible = (el: Element): boolean => {
+              const rect = el.getBoundingClientRect();
+              if (rect.width <= 10 || rect.height <= 10) return false;
+              if (
+                rect.bottom <= 0 ||
+                rect.top >= window.innerHeight ||
+                rect.right <= 0 ||
+                rect.left >= window.innerWidth
+              ) {
+                return false;
+              }
+              const style = window.getComputedStyle(el);
+              return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+            };
+            if (window.location.pathname.startsWith('/shorts/')) {
+              const activeShorts = [
+                document.querySelector('ytd-reel-video-renderer[is-active] video.html5-main-video'),
+                document.querySelector('ytd-reel-video-renderer[is-active] video'),
+                document.querySelector('#shorts-player video.html5-main-video'),
+                document.querySelector('#shorts-player video'),
+              ].filter(Boolean) as HTMLVideoElement[];
+              for (const v of activeShorts) {
+                if (v.readyState > 0 || v.currentTime > 0 || isVisible(v)) return v;
+              }
+            }
             const all = Array.from(document.querySelectorAll('video, audio')) as HTMLMediaElement[];
             if (all.length === 0) return null;
-            const playing = all.find((m) => !m.paused && m.currentTime > 0);
-            if (playing) return playing;
-            const progress = all.find((m) => m.currentTime > 0);
-            if (progress) return progress;
-            return all[0];
+            return (
+              all.find((m) => !m.paused && !m.ended && m.readyState >= 2 && isVisible(m)) ||
+              all.find((m) => !m.paused && !m.ended && (m.currentTime > 0 || m.readyState >= 2)) ||
+              all.find((m) => isVisible(m) && (m.readyState > 0 || m.currentTime > 0)) ||
+              all.find((m) => m.currentTime > 0) ||
+              all.find((m) => m.readyState > 0) ||
+              all[0]
+            );
           }
 
           const media = findMedia();
@@ -1618,13 +1559,41 @@ class SwiftJotPopup {
 
           if ((loop || b !== null) && !win.__swiftJotLoopInterval) {
             function findMedia(): HTMLMediaElement | null {
-              const yt = document.querySelector('video.html5-main-video') as HTMLVideoElement | null;
-              if (yt) return yt;
+              const isVisible = (el: Element): boolean => {
+                const rect = el.getBoundingClientRect();
+                if (rect.width <= 10 || rect.height <= 10) return false;
+                if (
+                  rect.bottom <= 0 ||
+                  rect.top >= window.innerHeight ||
+                  rect.right <= 0 ||
+                  rect.left >= window.innerWidth
+                ) {
+                  return false;
+                }
+                const style = window.getComputedStyle(el);
+                return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+              };
+              if (window.location.pathname.startsWith('/shorts/')) {
+                const activeShorts = [
+                  document.querySelector('ytd-reel-video-renderer[is-active] video.html5-main-video'),
+                  document.querySelector('ytd-reel-video-renderer[is-active] video'),
+                  document.querySelector('#shorts-player video.html5-main-video'),
+                  document.querySelector('#shorts-player video'),
+                ].filter(Boolean) as HTMLVideoElement[];
+                for (const v of activeShorts) {
+                  if (v.readyState > 0 || v.currentTime > 0 || isVisible(v)) return v;
+                }
+              }
               const all = Array.from(document.querySelectorAll('video, audio')) as HTMLMediaElement[];
               if (all.length === 0) return null;
-              const playing = all.find((m) => !m.paused && m.currentTime > 0);
-              if (playing) return playing;
-              return all[0];
+              return (
+                all.find((m) => !m.paused && !m.ended && m.readyState >= 2 && isVisible(m)) ||
+                all.find((m) => !m.paused && !m.ended && (m.currentTime > 0 || m.readyState >= 2)) ||
+                all.find((m) => isVisible(m) && (m.readyState > 0 || m.currentTime > 0)) ||
+                all.find((m) => m.currentTime > 0) ||
+                all.find((m) => m.readyState > 0) ||
+                all[0]
+              );
             }
             const media = findMedia();
             if (media && !media.paused) {
@@ -1701,16 +1670,45 @@ class SwiftJotPopup {
           const results = await chrome.scripting.executeScript({
             target: { tabId: tab.id },
             func: () => {
-              const yt = document.querySelector('video.html5-main-video') as HTMLVideoElement | null;
-              if (yt) {
-                return { hasMedia: true, paused: yt.paused };
+              const isVisible = (el: Element): boolean => {
+                const rect = el.getBoundingClientRect();
+                if (rect.width <= 10 || rect.height <= 10) return false;
+                if (
+                  rect.bottom <= 0 ||
+                  rect.top >= window.innerHeight ||
+                  rect.right <= 0 ||
+                  rect.left >= window.innerWidth
+                ) {
+                  return false;
+                }
+                const style = window.getComputedStyle(el);
+                return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+              };
+              if (window.location.pathname.startsWith('/shorts/')) {
+                const activeShorts = [
+                  document.querySelector('ytd-reel-video-renderer[is-active] video.html5-main-video'),
+                  document.querySelector('ytd-reel-video-renderer[is-active] video'),
+                  document.querySelector('#shorts-player video.html5-main-video'),
+                  document.querySelector('#shorts-player video'),
+                ].filter(Boolean) as HTMLVideoElement[];
+                for (const v of activeShorts) {
+                  if (v.readyState > 0 || v.currentTime > 0 || isVisible(v)) {
+                    return { hasMedia: true, paused: v.paused };
+                  }
+                }
               }
-              const media = (document.querySelector('video') ||
-                document.querySelector('audio')) as HTMLMediaElement | null;
-              if (media) {
-                return { hasMedia: true, paused: media.paused };
+              const all = Array.from(document.querySelectorAll('video, audio')) as HTMLMediaElement[];
+              if (all.length === 0) {
+                return { hasMedia: false, paused: true };
               }
-              return { hasMedia: false, paused: true };
+              const media =
+                all.find((m) => !m.paused && !m.ended && m.readyState >= 2 && isVisible(m)) ||
+                all.find((m) => !m.paused && !m.ended && (m.currentTime > 0 || m.readyState >= 2)) ||
+                all.find((m) => isVisible(m) && (m.readyState > 0 || m.currentTime > 0)) ||
+                all.find((m) => m.currentTime > 0) ||
+                all.find((m) => m.readyState > 0) ||
+                all[0];
+              return { hasMedia: true, paused: media.paused };
             },
           });
 
@@ -1750,88 +1748,18 @@ class SwiftJotPopup {
         return;
       }
 
-      if (isYouTubeUrl(tab.url)) {
-        await this.insertYouTubeVideoUrl();
+      const result = await extractMediaUrlFromTab(tab);
+      if (!result.ok) {
+        this.showToast(result.error || 'No media detected in current tab');
         return;
       }
 
-      if (isFacebookUrl(tab.url)) {
-        await this.insertFacebookLink();
-        return;
-      }
-
-      if (tab.url?.startsWith('file://')) {
-        await this.insertLocalMediaLink(tab);
-        return;
-      }
-
-      // Check if page contains video or audio element
-      try {
-        const results = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: () => {
-            const media = (document.querySelector('video') ||
-              document.querySelector('audio')) as HTMLMediaElement | null;
-            if (!media) return null;
-            const src = media.currentSrc || media.src || window.location.href;
-            return {
-              src,
-              title: document.title,
-            };
-          },
-        });
-
-        const info = results?.[0]?.result;
-        if (info && info.src) {
-          if (info.src.startsWith('file://')) {
-            await this.insertLocalMediaLink({
-              ...tab,
-              url: info.src,
-              title: info.title || tab.title,
-            });
-            return;
-          }
-
-          const title = (info.title || tab.title || '').replace(/\s*-\s*Google Chrome$/i, '').trim();
-          const textToInsert = title ? `${info.src} ${title}\n` : `${info.src}\n`;
-          this.insertTextAtCursor(textToInsert);
-          this.showToast('Inserted media link');
-          return;
-        }
-      } catch {
-        // Scripting not permitted or failed
-      }
-
-      this.showToast('No media detected in current tab');
+      const textToInsert = `${formatMediaUrlText(result.data, true)}\n`;
+      this.insertTextAtCursor(textToInsert);
+      this.showToast(`Inserted: ${result.data.url}`);
     } catch (error) {
       console.error('Failed to insert media link:', error);
       this.showToast('Could not fetch media link');
-    }
-  }
-
-  private async insertLocalMediaLink(tab: chrome.tabs.Tab): Promise<void> {
-    try {
-      const filePath = tab.url || '';
-      let title = (tab.title || '').replace(/\s*-\s*Google Chrome$/i, '').trim();
-
-      if (!title) {
-        try {
-          const pathname = new URL(filePath).pathname;
-          const decoded = decodeURIComponent(pathname);
-          const parts = decoded.split('/');
-          title = parts[parts.length - 1] || '';
-        } catch {
-          const parts = decodeURIComponent(filePath).split('/');
-          title = parts[parts.length - 1] || '';
-        }
-      }
-
-      const textToInsert = title ? `${filePath} ${title}\n` : `${filePath}\n`;
-      this.insertTextAtCursor(textToInsert);
-      this.showToast(`Inserted: ${title || filePath}`);
-    } catch (error) {
-      console.error('Failed to insert local media link:', error);
-      this.showToast('Could not insert local media link');
     }
   }
 
@@ -1913,89 +1841,6 @@ class SwiftJotPopup {
     }
   }
 
-  private async insertYouTubeVideoUrl(): Promise<void> {
-    try {
-      const tab = await this.getActiveTab();
-      if (!tab || !tab.id) {
-        this.showToast('No active tab found');
-        return;
-      }
-
-      if (!isYouTubeUrl(tab.url)) {
-        this.showToast('Current tab is not YouTube');
-        return;
-      }
-
-      let videoId = extractYouTubeVideoId(tab.url);
-      let videoTitle = cleanYouTubeTitle(tab.title);
-
-      // Query the tab page for accurate player video ID and clean video title
-      try {
-        const results = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: () => {
-            const player = document.querySelector('#movie_player') as any;
-            let id: string | null = null;
-            let title: string | null = null;
-            if (player && typeof player.getVideoData === 'function') {
-              const data = player.getVideoData();
-              id = data?.video_id || null;
-              title = data?.title || null;
-            }
-
-            if (!title) {
-              // Title format is like "(1) Title - YouTube" where (1) is the notification count and only exists if the notification count > 0 (when the notification bell exists notification).
-              title = document.title.replace(/^\(\d+\)\s*/, '').replace(/ - YouTube$/, '');
-            }
-
-            const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href');
-            return {
-              id,
-              title,
-              canonical,
-              href: window.location.href,
-              docTitle: document.title,
-            };
-          },
-        });
-
-        const pageData = results?.[0]?.result;
-        if (pageData) {
-          if (!videoId && pageData.id) {
-            videoId = pageData.id;
-          }
-          if (!videoId && pageData.canonical) {
-            videoId = extractYouTubeVideoId(pageData.canonical);
-          }
-          if (!videoId && pageData.href) {
-            videoId = extractYouTubeVideoId(pageData.href);
-          }
-
-          if (pageData.title) {
-            videoTitle = cleanYouTubeTitle(pageData.title);
-          } else if (pageData.docTitle && !videoTitle) {
-            videoTitle = cleanYouTubeTitle(pageData.docTitle);
-          }
-        }
-      } catch (scriptErr) {
-        console.error('Failed to query tab video data:', scriptErr);
-      }
-
-      if (!videoId) {
-        this.showToast('No YouTube video detected');
-        return;
-      }
-
-      const shortUrl = `youtu.be/${videoId}`;
-      const textToInsert = videoTitle ? `${shortUrl} ${videoTitle}\n` : `${shortUrl}\n`;
-      this.insertTextAtCursor(textToInsert);
-      this.showToast(`Inserted: ${shortUrl}`);
-    } catch (error) {
-      console.error('Failed to insert YouTube video link:', error);
-      this.showToast('Could not fetch video link');
-    }
-  }
-
   private async openYouTubeVideo(url: string): Promise<void> {
     try {
       const targetUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
@@ -2010,130 +1855,6 @@ class SwiftJotPopup {
     } catch (error) {
       console.error('Failed to open YouTube video:', error);
       this.showToast('Failed to load video');
-    }
-  }
-
-  private async insertFacebookLink(): Promise<void> {
-    try {
-      const tab = await this.getActiveTab();
-      if (!tab || !tab.id) {
-        this.showToast('No active tab found');
-        return;
-      }
-
-      if (!isFacebookUrl(tab.url)) {
-        this.showToast('Current tab is not Facebook');
-        return;
-      }
-
-      let targetUrl = tab.url;
-
-      try {
-        const results = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: () => {
-            // 1. Check if current page is directly on a reel or has /reel/ in URL
-            const reelPathMatch = window.location.pathname.match(/\/(?:reel|reels)\/([a-zA-Z0-9_-]+)/);
-            if (reelPathMatch && reelPathMatch[1]) {
-              return `https://www.facebook.com/reel/${reelPathMatch[1]}`;
-            }
-
-            // 2. Find active video (Reel, feed, dialog)
-            const videos = Array.from(document.querySelectorAll('video')) as HTMLVideoElement[];
-            let activeVideo: HTMLVideoElement | null = videos.find((v) => !v.paused && v.currentTime > 0) || null;
-            if (!activeVideo && videos.length > 0) {
-              const viewCenterX = window.innerWidth / 2;
-              const viewCenterY = window.innerHeight / 2;
-              let bestScore = -Infinity;
-              for (const v of videos) {
-                const rect = v.getBoundingClientRect();
-                const visibleWidth = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
-                const visibleHeight = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
-                const visibleArea = visibleWidth * visibleHeight;
-                if (visibleArea <= 0) continue;
-                const distFromCenter = Math.hypot(rect.left + rect.width / 2 - viewCenterX, rect.top + rect.height / 2 - viewCenterY);
-                let score = visibleArea - distFromCenter * 50;
-                if (v.currentTime > 0) score += 50000;
-                if (score > bestScore) {
-                  bestScore = score;
-                  activeVideo = v;
-                }
-              }
-            }
-
-            // 3. Check if active video container has a reel or video anchor
-            if (activeVideo) {
-              let el: HTMLElement | null = activeVideo;
-              while (el && el !== document.body) {
-                const reelAnchor = el.querySelector(
-                  'a[href*="/reel/"], a[href*="/reels/"], a[href*="/share/r/"]'
-                ) as HTMLAnchorElement | null;
-                if (reelAnchor && reelAnchor.href) return reelAnchor.href;
-
-                const videoAnchor = el.querySelector(
-                  'a[href*="/watch/"], a[href*="/videos/"], a[href*="/posts/"], a[href*="permalink.php"], a[href*="story.php"]'
-                ) as HTMLAnchorElement | null;
-                if (videoAnchor && videoAnchor.href) return videoAnchor.href;
-
-                el = el.parentElement;
-              }
-            }
-
-            // 4. Check modal dialog first (theater mode)
-            const dialog = document.querySelector('div[role="dialog"]');
-            if (dialog) {
-              const permalink = dialog.querySelector(
-                'a[href*="/reel/"], a[href*="/reels/"], a[href*="/watch/"], a[href*="/videos/"], a[href*="/posts/"], a[href*="permalink.php"], a[href*="story.php"]'
-              ) as HTMLAnchorElement | null;
-              if (permalink && permalink.href) return permalink.href;
-            }
-
-            // 5. Check visible reel anchors
-            const reelAnchors = Array.from(document.querySelectorAll('a[href*="/reel/"], a[href*="/reels/"]')) as HTMLAnchorElement[];
-            for (const a of reelAnchors) {
-              const rect = a.getBoundingClientRect();
-              if (rect.top >= -200 && rect.top <= window.innerHeight) {
-                return a.href;
-              }
-            }
-
-            // 6. Check most visible post article
-            const articles = Array.from(document.querySelectorAll('div[role="article"]')) as HTMLElement[];
-            for (const art of articles) {
-              const rect = art.getBoundingClientRect();
-              if (rect.top >= -100 && rect.top <= window.innerHeight / 2) {
-                const anchor = art.querySelector(
-                  'a[href*="/posts/"], a[href*="/videos/"], a[href*="/reel/"], a[href*="/watch/"], a[href*="permalink.php"], a[href*="story.php"]'
-                ) as HTMLAnchorElement | null;
-                if (anchor && anchor.href) return anchor.href;
-              }
-            }
-
-            const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href');
-            const ogUrl = document.querySelector('meta[property="og:url"]')?.getAttribute('content');
-            return canonical || ogUrl || window.location.href;
-          },
-        });
-
-        const pageUrl = results?.[0]?.result;
-        if (pageUrl && typeof pageUrl === 'string') {
-          targetUrl = pageUrl;
-        }
-      } catch (scriptErr) {
-        console.error('Failed to query Facebook tab data:', scriptErr);
-      }
-
-      if (!targetUrl || targetUrl === 'https://www.facebook.com/' || targetUrl === 'https://www.facebook.com') {
-        this.showToast('No Facebook video or post detected');
-        return;
-      }
-
-      const permanentUrl = cleanFacebookUrl(targetUrl);
-      this.insertTextAtCursor(`${permanentUrl}\n`);
-      this.showToast(`Inserted: ${permanentUrl}`);
-    } catch (error) {
-      console.error('Failed to insert Facebook link:', error);
-      this.showToast('Could not fetch Facebook link');
     }
   }
 
@@ -2168,10 +1889,79 @@ class SwiftJotPopup {
       const results = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         func: () => {
-          const video = (document.querySelector('video.html5-main-video') ||
-            document.querySelector('video')) as HTMLVideoElement | null;
-          if (!video) return null;
-          return video.currentTime;
+          const isVisible = (el: Element): boolean => {
+            const rect = el.getBoundingClientRect();
+            if (rect.width <= 10 || rect.height <= 10) return false;
+            if (
+              rect.bottom <= 0 ||
+              rect.top >= window.innerHeight ||
+              rect.right <= 0 ||
+              rect.left >= window.innerWidth
+            ) {
+              return false;
+            }
+            const style = window.getComputedStyle(el);
+            return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+          };
+
+          if (window.location.pathname.startsWith('/shorts/')) {
+            const activeShorts = [
+              document.querySelector('ytd-reel-video-renderer[is-active] video.html5-main-video'),
+              document.querySelector('ytd-reel-video-renderer[is-active] video'),
+              document.querySelector('#shorts-player video.html5-main-video'),
+              document.querySelector('#shorts-player video'),
+            ].filter(Boolean) as HTMLVideoElement[];
+
+            for (const v of activeShorts) {
+              if (v.readyState > 0 || v.currentTime > 0 || isVisible(v)) {
+                return v.currentTime;
+              }
+            }
+          }
+
+          const videos = Array.from(
+            document.querySelectorAll('video.html5-main-video, video')
+          ) as HTMLVideoElement[];
+          if (videos.length === 0) return null;
+
+          const visiblePlaying = videos.find(
+            (v) => !v.paused && !v.ended && v.readyState >= 2 && isVisible(v)
+          );
+          if (visiblePlaying) return visiblePlaying.currentTime;
+
+          const playing = videos.find((v) => !v.paused && !v.ended && (v.currentTime > 0 || v.readyState >= 2));
+          if (playing) return playing.currentTime;
+
+          const viewCenterX = window.innerWidth / 2;
+          const viewCenterY = window.innerHeight / 2;
+          let bestVisible: HTMLVideoElement | null = null;
+          let bestScore = -Infinity;
+          for (const v of videos) {
+            if (!isVisible(v)) continue;
+            const rect = v.getBoundingClientRect();
+            const visW = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
+            const visH = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
+            const dist = Math.hypot(
+              rect.left + rect.width / 2 - viewCenterX,
+              rect.top + rect.height / 2 - viewCenterY
+            );
+            let score = visW * visH - dist * 50;
+            if (v.readyState > 0) score += 200000;
+            if (v.currentTime > 0) score += 100000;
+            if (Number.isFinite(v.duration) && v.duration > 0) score += 50000;
+            if (score > bestScore) {
+              bestScore = score;
+              bestVisible = v;
+            }
+          }
+          if (bestVisible) return bestVisible.currentTime;
+
+          const fallback =
+            videos.find((v) => v.currentTime > 0 && v.readyState > 0) ||
+            videos.find((v) => v.currentTime > 0) ||
+            videos.find((v) => v.readyState > 0) ||
+            videos[0];
+          return fallback ? fallback.currentTime : null;
         },
       });
       currentTime = results?.[0]?.result ?? null;
@@ -2458,10 +2248,48 @@ class SwiftJotPopup {
           target: { tabId: tab.id },
           args: [targetSeconds],
           func: (seconds: number) => {
-            const video = (document.querySelector('video.html5-main-video') ||
-              document.querySelector('video')) as HTMLVideoElement | null;
+            const isVisible = (el: Element): boolean => {
+              const rect = el.getBoundingClientRect();
+              if (rect.width <= 10 || rect.height <= 10) return false;
+              if (
+                rect.bottom <= 0 ||
+                rect.top >= window.innerHeight ||
+                rect.right <= 0 ||
+                rect.left >= window.innerWidth
+              ) {
+                return false;
+              }
+              const style = window.getComputedStyle(el);
+              return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+            };
+            let video: HTMLVideoElement | null = null;
+            if (window.location.pathname.startsWith('/shorts/')) {
+              const activeShorts = [
+                document.querySelector('ytd-reel-video-renderer[is-active] video.html5-main-video'),
+                document.querySelector('ytd-reel-video-renderer[is-active] video'),
+                document.querySelector('#shorts-player video.html5-main-video'),
+                document.querySelector('#shorts-player video'),
+              ].filter(Boolean) as HTMLVideoElement[];
+              video = activeShorts.find((v) => v.readyState > 0 || v.currentTime > 0 || isVisible(v)) || null;
+            }
+            if (!video) {
+              const videos = Array.from(
+                document.querySelectorAll('video.html5-main-video, video')
+              ) as HTMLVideoElement[];
+              video =
+                videos.find((v) => !v.paused && !v.ended && v.readyState >= 2 && isVisible(v)) ||
+                videos.find((v) => !v.paused && !v.ended && (v.currentTime > 0 || v.readyState >= 2)) ||
+                videos.find((v) => isVisible(v) && (v.readyState > 0 || v.currentTime > 0)) ||
+                videos.find((v) => v.currentTime > 0) ||
+                videos.find((v) => v.readyState > 0) ||
+                videos[0] ||
+                null;
+            }
             if (!video) return false;
             video.currentTime = seconds;
+            video.dispatchEvent(new Event('seeking', { bubbles: true }));
+            video.dispatchEvent(new Event('seeked', { bubbles: true }));
+            video.dispatchEvent(new Event('timeupdate', { bubbles: true }));
             return true;
           },
         });
