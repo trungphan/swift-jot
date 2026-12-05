@@ -329,7 +329,7 @@ function renderSyntaxHighlights(text: string): string {
   );
 
   if (text.endsWith('\n')) {
-    html += ' ';
+    html += '\u200b';
   }
 
   return html;
@@ -433,6 +433,7 @@ class SwiftJotPopup {
   private driveFilesCache: DriveFileListItem[] = [];
   private pendingActionAfterSave: (() => Promise<void>) | null = null;
   private pendingUnsavedAction: (() => Promise<void>) | null = null;
+  private highlightGeometryRaf: number | null = null;
 
   constructor() {
     this.isDetachedMode = window.location.search.includes('mode=detached');
@@ -521,6 +522,7 @@ class SwiftJotPopup {
     this.setupResizeHandles();
     this.setupTitleBarDrag();
     this.setupStorageSync();
+    this.setupHighlightGeometryObserver();
     this.updateCounters(this.textarea.value);
     this.syncHighlights();
     await this.checkActiveMediaStatus();
@@ -1292,8 +1294,7 @@ class SwiftJotPopup {
     });
 
     this.textarea.addEventListener('scroll', () => {
-      this.highlightLayer.scrollTop = this.textarea.scrollTop;
-      this.highlightLayer.scrollLeft = this.textarea.scrollLeft;
+      this.syncHighlightGeometry();
     });
 
     this.textarea.addEventListener('click', async (e: MouseEvent) => {
@@ -2434,10 +2435,48 @@ class SwiftJotPopup {
     }
   }
 
-  private syncHighlights(): void {
-    this.highlightLayer.innerHTML = renderSyntaxHighlights(this.textarea.value);
+  private setupHighlightGeometryObserver(): void {
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => {
+        this.syncHighlightGeometry();
+      });
+      observer.observe(this.textarea);
+    }
+    window.addEventListener('resize', () => {
+      this.syncHighlightGeometry();
+    });
+    if (document.fonts && document.fonts.ready) {
+      void document.fonts.ready.then(() => {
+        this.syncHighlightGeometry();
+      });
+    }
+  }
+
+  private syncHighlightGeometry(): void {
+    // Match the textarea's inner clientWidth/clientHeight (excluding any vertical scrollbar)
+    // so wrapped lines and scroll positions stay pixel-aligned even when scrollbars appear/disappear.
+    const clientWidth = this.textarea.clientWidth;
+    const clientHeight = this.textarea.clientHeight;
+    if (clientWidth > 0) {
+      this.highlightLayer.style.width = `${clientWidth}px`;
+    }
+    if (clientHeight > 0) {
+      this.highlightLayer.style.height = `${clientHeight}px`;
+    }
     this.highlightLayer.scrollTop = this.textarea.scrollTop;
     this.highlightLayer.scrollLeft = this.textarea.scrollLeft;
+  }
+
+  private syncHighlights(): void {
+    this.highlightLayer.innerHTML = renderSyntaxHighlights(this.textarea.value);
+    this.syncHighlightGeometry();
+    if (this.highlightGeometryRaf !== null) {
+      cancelAnimationFrame(this.highlightGeometryRaf);
+    }
+    this.highlightGeometryRaf = requestAnimationFrame(() => {
+      this.highlightGeometryRaf = null;
+      this.syncHighlightGeometry();
+    });
   }
 
   private async handleTextareaClick(e: MouseEvent): Promise<void> {

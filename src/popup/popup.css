@@ -572,11 +572,18 @@ body.freely-positioned #window-state-btn:hover {
   padding: 12px 14px;
   font-family: var(--font-family);
   font-size: 13.5px;
-  line-height: 1.55;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 21px;
   letter-spacing: normal;
+  word-spacing: normal;
+  font-kerning: none;
+  font-variant-ligatures: none;
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
   tab-size: 2;
   box-sizing: border-box;
   border: none;
@@ -587,7 +594,6 @@ body.freely-positioned #window-state-btn:hover {
   pointer-events: none;
   user-select: none;
   color: var(--text-primary);
-  overflow-y: auto;
   scrollbar-width: none;
   background: transparent;
   z-index: 1;
@@ -602,7 +608,6 @@ body.freely-positioned #window-state-btn:hover {
   color: transparent;
   caret-color: var(--text-primary);
   resize: none;
-  overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(0, 0, 0, 0.3) transparent;
   user-select: text;
@@ -833,6 +838,10 @@ body.freely-positioned #window-state-btn:hover {
     color: #f472b6;
     background: rgba(255, 255, 255, 0.12);
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
+  }
+
+  #note-textarea {
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
   }
 }
 
