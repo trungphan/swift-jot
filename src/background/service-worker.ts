@@ -1,6 +1,28 @@
+import { flushPendingDriveSave } from '../shared/drive';
 import { vsCodeBridge } from './vscode-bridge';
 
+const DRIVE_RETRY_ALARM_NAME = 'swift-jot-drive-retry';
+
 void vsCodeBridge.init();
+
+function ensureDriveRetryAlarm(): void {
+  try {
+    if (!chrome.alarms) return;
+    chrome.alarms.create(DRIVE_RETRY_ALARM_NAME, { periodInMinutes: 1 });
+  } catch {
+    // Ignore if alarms API is unavailable
+  }
+}
+
+ensureDriveRetryAlarm();
+
+if (chrome.alarms?.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === DRIVE_RETRY_ALARM_NAME) {
+      void flushPendingDriveSave();
+    }
+  });
+}
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   void vsCodeBridge.init();
@@ -26,6 +48,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 
 chrome.runtime.onStartup.addListener(async () => {
   void vsCodeBridge.init();
+  ensureDriveRetryAlarm();
+  void flushPendingDriveSave();
   const data = (await chrome.storage.local.get('swiftJotWindowState')) as {
     swiftJotWindowState?: string;
   };
@@ -48,6 +72,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
       swiftJotDetachedWindowId: null,
     });
     await chrome.action.setPopup({ popup: '' });
+    void flushPendingDriveSave();
   }
 });
 
@@ -176,6 +201,32 @@ chrome.action.onClicked.addListener(async (tab) => {
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === 'DRIVE_FLUSH_SAVE') {
+    (async () => {
+      try {
+        if (typeof message.content === 'string') {
+          await chrome.storage.local.set({ swiftJotNote: message.content });
+        }
+        const result = await flushPendingDriveSave(
+          typeof message.fileId === 'string' && typeof message.content === 'string'
+            ? {
+                fileId: message.fileId,
+                content: message.content,
+                mimeType: typeof message.mimeType === 'string' ? message.mimeType : 'text/plain',
+                interactive: Boolean(message.interactive),
+              }
+            : undefined
+        );
+        sendResponse(result);
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to flush Drive save',
+        });
+      }
+    })();
+    return true;
+  }
   if (message?.type === 'SNAP_TO_BUTTON') {
     (async () => {
       try {

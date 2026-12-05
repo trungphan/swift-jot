@@ -1,3 +1,26 @@
+import {
+  createDriveFolder,
+  createDriveNote,
+  createEmptyDriveState,
+  detectFormatFromFile,
+  downloadDriveNote,
+  DRIVE_FOLDER_NAME,
+  DRIVE_LAST_FOLDER_STORAGE_KEY,
+  DRIVE_STATE_STORAGE_KEY,
+  DriveFileFormat,
+  DriveFileListItem,
+  DriveFolderItem,
+  DriveNoteState,
+  ensureSwiftJotFolder,
+  getMimeTypeForFormat,
+  listDriveFolders,
+  listDriveNotes,
+  loadDriveState,
+  normalizeDriveFileName,
+  saveDriveState,
+  suggestNoteFileName,
+  updateDriveNote,
+} from '../shared/drive';
 import { extractMediaUrlFromTab, formatMediaUrlText, normalizeToLocalFileUrl } from '../shared/media';
 
 interface PopupSize {
@@ -23,6 +46,9 @@ interface StorageData {
   swiftJotDetachedWindowId?: number | null;
   swiftJotLoopState?: LoopState;
   swiftJotRewindSeconds?: number;
+  swiftJotDriveState?: DriveNoteState;
+  swiftJotPreferredDriveFormat?: DriveFileFormat;
+  swiftJotLastDriveFolderId?: string;
 }
 
 const STORAGE_KEY = 'swiftJotNote';
@@ -34,9 +60,12 @@ const WINDOW_STATE_KEY = 'swiftJotWindowState';
 const DETACHED_WINDOW_ID_KEY = 'swiftJotDetachedWindowId';
 const LOOP_STATE_KEY = 'swiftJotLoopState';
 const REWIND_SECONDS_KEY = 'swiftJotRewindSeconds';
+const PREFERRED_DRIVE_FORMAT_KEY = 'swiftJotPreferredDriveFormat';
 const VALID_REWIND_SECONDS = [1, 5, 10, 20, 30, 60];
 const DEFAULT_REWIND_SECONDS = 10;
 const DEBOUNCE_DELAY_MS = 300;
+const DRIVE_AUTOSAVE_DEBOUNCE_MS = 2000;
+const DEFAULT_SWIFT_JOT_FOLDER_VALUE = '__default_swift_jot__';
 
 const DEFAULT_WIDTH = 380;
 const DEFAULT_HEIGHT = 420;
@@ -341,6 +370,48 @@ class SwiftJotPopup {
   private resizeHandleLeft: HTMLButtonElement;
   private resizeHandleRight: HTMLButtonElement;
 
+  // Google Drive UI elements
+  private headerFileSep: HTMLElement;
+  private driveFileIcon: HTMLElement;
+  private driveFileTitleBtn: HTMLButtonElement;
+  private driveUnlinkedLabel: HTMLElement;
+  private newNoteBtn: HTMLButtonElement;
+  private openDriveBtn: HTMLButtonElement;
+  private saveDriveBtn: HTMLButtonElement;
+  private saveAsDriveBtn: HTMLButtonElement;
+
+  private driveSaveModal: HTMLElement;
+  private driveSaveModalTitle: HTMLElement;
+  private driveSaveCloseBtn: HTMLButtonElement;
+  private driveSaveCancelBtn: HTMLButtonElement;
+  private driveSaveConfirmBtn: HTMLButtonElement;
+  private driveSaveFilenameInput: HTMLInputElement;
+  private formatMdBtn: HTMLButtonElement;
+  private formatTxtBtn: HTMLButtonElement;
+  private driveSaveFolderSelect: HTMLSelectElement;
+  private driveFoldersRefreshBtn: HTMLButtonElement;
+  private driveNewFolderToggleBtn: HTMLButtonElement;
+  private driveNewFolderRow: HTMLElement;
+  private driveNewFolderInput: HTMLInputElement;
+  private driveNewFolderCreateBtn: HTMLButtonElement;
+  private driveNewFolderCancelBtn: HTMLButtonElement;
+  private driveSavePreview: HTMLElement;
+  private driveSaveError: HTMLElement;
+
+  private driveOpenModal: HTMLElement;
+  private driveOpenCloseBtn: HTMLButtonElement;
+  private driveOpenRefreshBtn: HTMLButtonElement;
+  private driveOpenSearchInput: HTMLInputElement;
+  private driveOpenStatus: HTMLElement;
+  private driveOpenList: HTMLElement;
+
+  private unsavedLocalModal: HTMLElement;
+  private unsavedLocalCloseBtn: HTMLButtonElement;
+  private unsavedLocalCancelBtn: HTMLButtonElement;
+  private unsavedLocalDiscardBtn: HTMLButtonElement;
+  private unsavedLocalSaveBtn: HTMLButtonElement;
+  private unsavedLocalMessage: HTMLElement;
+
   private jumpTarget: { type: 'timestamp' | 'youtube' | 'facebook' | 'local-media'; value: string } | null = null;
   private posA: number | null = null;
   private posB: number | null = null;
@@ -350,6 +421,18 @@ class SwiftJotPopup {
   private isPlaying: boolean = false;
   private saveTimeout: ReturnType<typeof setTimeout> | null = null;
   private toastTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  // Google Drive sync state
+  private driveState: DriveNoteState = createEmptyDriveState();
+  private driveSaveTimeout: ReturnType<typeof setTimeout> | null = null;
+  private driveSyncInFlight: Promise<boolean> | null = null;
+  private isDriveSyncing: boolean = false;
+  private selectedSaveFormat: DriveFileFormat = 'md';
+  private selectedSaveFolderValue: string = DEFAULT_SWIFT_JOT_FOLDER_VALUE;
+  private driveFoldersCache: DriveFolderItem[] = [];
+  private driveFilesCache: DriveFileListItem[] = [];
+  private pendingActionAfterSave: (() => Promise<void>) | null = null;
+  private pendingUnsavedAction: (() => Promise<void>) | null = null;
 
   constructor() {
     this.isDetachedMode = window.location.search.includes('mode=detached');
@@ -383,6 +466,47 @@ class SwiftJotPopup {
     this.resizeHandleLeft = document.getElementById('resize-handle-left') as HTMLButtonElement;
     this.resizeHandleRight = document.getElementById('resize-handle-right') as HTMLButtonElement;
 
+    this.headerFileSep = document.getElementById('header-file-sep') as HTMLElement;
+    this.driveFileIcon = document.getElementById('drive-file-icon') as HTMLElement;
+    this.driveFileTitleBtn = document.getElementById('drive-file-title') as HTMLButtonElement;
+    this.driveUnlinkedLabel = document.getElementById('drive-unlinked-label') as HTMLElement;
+    this.newNoteBtn = document.getElementById('new-note-btn') as HTMLButtonElement;
+    this.openDriveBtn = document.getElementById('open-drive-btn') as HTMLButtonElement;
+    this.saveDriveBtn = document.getElementById('save-drive-btn') as HTMLButtonElement;
+    this.saveAsDriveBtn = document.getElementById('save-as-drive-btn') as HTMLButtonElement;
+
+    this.driveSaveModal = document.getElementById('drive-save-modal') as HTMLElement;
+    this.driveSaveModalTitle = document.getElementById('drive-save-modal-title') as HTMLElement;
+    this.driveSaveCloseBtn = document.getElementById('drive-save-close') as HTMLButtonElement;
+    this.driveSaveCancelBtn = document.getElementById('drive-save-cancel') as HTMLButtonElement;
+    this.driveSaveConfirmBtn = document.getElementById('drive-save-confirm') as HTMLButtonElement;
+    this.driveSaveFilenameInput = document.getElementById('drive-save-filename') as HTMLInputElement;
+    this.formatMdBtn = document.getElementById('format-md-btn') as HTMLButtonElement;
+    this.formatTxtBtn = document.getElementById('format-txt-btn') as HTMLButtonElement;
+    this.driveSaveFolderSelect = document.getElementById('drive-save-folder') as HTMLSelectElement;
+    this.driveFoldersRefreshBtn = document.getElementById('drive-folders-refresh') as HTMLButtonElement;
+    this.driveNewFolderToggleBtn = document.getElementById('drive-new-folder-toggle') as HTMLButtonElement;
+    this.driveNewFolderRow = document.getElementById('drive-new-folder-row') as HTMLElement;
+    this.driveNewFolderInput = document.getElementById('drive-new-folder-input') as HTMLInputElement;
+    this.driveNewFolderCreateBtn = document.getElementById('drive-new-folder-create') as HTMLButtonElement;
+    this.driveNewFolderCancelBtn = document.getElementById('drive-new-folder-cancel') as HTMLButtonElement;
+    this.driveSavePreview = document.getElementById('drive-save-preview') as HTMLElement;
+    this.driveSaveError = document.getElementById('drive-save-error') as HTMLElement;
+
+    this.driveOpenModal = document.getElementById('drive-open-modal') as HTMLElement;
+    this.driveOpenCloseBtn = document.getElementById('drive-open-close') as HTMLButtonElement;
+    this.driveOpenRefreshBtn = document.getElementById('drive-open-refresh') as HTMLButtonElement;
+    this.driveOpenSearchInput = document.getElementById('drive-open-search') as HTMLInputElement;
+    this.driveOpenStatus = document.getElementById('drive-open-status') as HTMLElement;
+    this.driveOpenList = document.getElementById('drive-open-list') as HTMLElement;
+
+    this.unsavedLocalModal = document.getElementById('unsaved-local-modal') as HTMLElement;
+    this.unsavedLocalCloseBtn = document.getElementById('unsaved-local-close') as HTMLButtonElement;
+    this.unsavedLocalCancelBtn = document.getElementById('unsaved-local-cancel') as HTMLButtonElement;
+    this.unsavedLocalDiscardBtn = document.getElementById('unsaved-local-discard') as HTMLButtonElement;
+    this.unsavedLocalSaveBtn = document.getElementById('unsaved-local-save') as HTMLButtonElement;
+    this.unsavedLocalMessage = document.getElementById('unsaved-local-message') as HTMLElement;
+
     this.init();
   }
 
@@ -391,6 +515,7 @@ class SwiftJotPopup {
     await this.loadPopupSize();
     await this.loadRewindSeconds();
     await this.loadNote();
+    await this.loadDriveSyncState();
     await this.loadLoopState();
     this.bindEvents();
     this.setupResizeHandles();
@@ -399,6 +524,11 @@ class SwiftJotPopup {
     this.updateCounters(this.textarea.value);
     this.syncHighlights();
     await this.checkActiveMediaStatus();
+
+    // If a linked Drive note still has unsaved changes (e.g. from offline edits), sync now
+    if (this.driveState.linkedFile && this.driveState.dirty && navigator.onLine !== false) {
+      void this.syncLinkedDriveNote({ interactive: false, silent: true });
+    }
 
     if (this.isDetachedMode) {
       await this.initDetachedWindowTracking();
@@ -577,6 +707,7 @@ class SwiftJotPopup {
 
   private async switchToFreelyPositioned(targetLeft?: number, targetTop?: number): Promise<void> {
     await this.saveNote(this.textarea.value);
+    this.triggerBackgroundDriveFlush();
 
     // Save and remember the current snapped window size
     const snappedWidth = document.body.offsetWidth || DEFAULT_WIDTH;
@@ -638,6 +769,7 @@ class SwiftJotPopup {
 
   private async switchToSnapped(): Promise<void> {
     await this.saveNote(this.textarea.value);
+    this.triggerBackgroundDriveFlush();
 
     try {
       const currentWin = await chrome.windows.getCurrent();
@@ -785,7 +917,9 @@ class SwiftJotPopup {
 
   private setupStorageSync(): void {
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && changes[STORAGE_KEY]) {
+      if (area !== 'local') return;
+
+      if (changes[STORAGE_KEY]) {
         const newVal = changes[STORAGE_KEY].newValue;
         if (typeof newVal === 'string' && newVal !== this.textarea.value) {
           const start = this.textarea.selectionStart;
@@ -794,6 +928,20 @@ class SwiftJotPopup {
           this.textarea.setSelectionRange(start, end);
           this.updateCounters(newVal);
           this.syncHighlights();
+        }
+      }
+
+      if (changes[DRIVE_STATE_STORAGE_KEY]) {
+        const nextState = changes[DRIVE_STATE_STORAGE_KEY].newValue as DriveNoteState | undefined;
+        if (nextState && typeof nextState === 'object') {
+          this.driveState = {
+            linkedFile: nextState.linkedFile ?? null,
+            dirty: Boolean(nextState.dirty),
+            lastSyncedContent: typeof nextState.lastSyncedContent === 'string' ? nextState.lastSyncedContent : null,
+            lastSyncedAt: typeof nextState.lastSyncedAt === 'number' ? nextState.lastSyncedAt : null,
+            lastError: typeof nextState.lastError === 'string' ? nextState.lastError : null,
+          };
+          this.updateDriveUI();
         }
       }
     });
@@ -993,6 +1141,156 @@ class SwiftJotPopup {
       this.checkCursorTimestamp();
     });
 
+    this.textarea.addEventListener('blur', () => {
+      this.flushLocalSaveImmediately();
+      if (this.driveState.linkedFile && this.isDriveDirty()) {
+        void this.syncLinkedDriveNote({ interactive: false, silent: true });
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        this.flushLocalSaveImmediately();
+        this.triggerBackgroundDriveFlush();
+      } else if (document.visibilityState === 'visible') {
+        if (this.driveState.linkedFile && this.isDriveDirty() && navigator.onLine !== false) {
+          void this.syncLinkedDriveNote({ interactive: false, silent: true });
+        }
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      this.flushLocalSaveImmediately();
+      this.triggerBackgroundDriveFlush();
+    });
+
+    window.addEventListener('beforeunload', () => {
+      this.flushLocalSaveImmediately();
+      this.triggerBackgroundDriveFlush();
+    });
+
+    window.addEventListener('online', () => {
+      if (this.driveState.linkedFile && this.isDriveDirty()) {
+        void this.syncLinkedDriveNote({ interactive: false, silent: false, toastMessage: 'Back online · Synced to Drive' });
+      } else {
+        this.updateDriveUI();
+      }
+    });
+
+    window.addEventListener('offline', () => {
+      if (this.driveState.linkedFile) {
+        this.updateDriveUI();
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      if (this.driveState.linkedFile && this.isDriveDirty() && navigator.onLine !== false) {
+        void this.syncLinkedDriveNote({ interactive: false, silent: true });
+      }
+    });
+
+    // Google Drive toolbar & modal events
+    this.driveFileTitleBtn.addEventListener('click', () => {
+      const linked = this.driveState.linkedFile;
+      if (!linked) return;
+      const url = linked.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(linked.fileId)}/view`;
+      chrome.tabs.create({ url }).catch(() => {});
+    });
+
+    this.newNoteBtn.addEventListener('click', async () => {
+      await this.handleNewNoteClick();
+    });
+
+    this.openDriveBtn.addEventListener('click', async () => {
+      await this.handleOpenDriveClick();
+    });
+
+    this.saveDriveBtn.addEventListener('click', async () => {
+      await this.handleSaveDriveClick();
+    });
+
+    this.saveAsDriveBtn.addEventListener('click', () => {
+      this.handleSaveAsDriveClick();
+    });
+
+    this.driveSaveCloseBtn.addEventListener('click', () => this.closeDriveSaveModal());
+    this.driveSaveCancelBtn.addEventListener('click', () => this.closeDriveSaveModal());
+    this.driveSaveModal.addEventListener('click', (e: MouseEvent) => {
+      if (e.target === this.driveSaveModal) this.closeDriveSaveModal();
+    });
+    this.driveSaveFilenameInput.addEventListener('input', () => {
+      this.driveSaveError.classList.add('hidden');
+      this.updateDriveSavePreview();
+    });
+    this.driveSaveFilenameInput.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void this.confirmSaveNewDriveNote();
+      }
+    });
+    this.formatMdBtn.addEventListener('click', () => this.setSelectedSaveFormat('md'));
+    this.formatTxtBtn.addEventListener('click', () => this.setSelectedSaveFormat('txt'));
+    this.driveSaveFolderSelect.addEventListener('change', () => {
+      this.selectedSaveFolderValue = this.driveSaveFolderSelect.value;
+      void chrome.storage.local
+        .set({ [DRIVE_LAST_FOLDER_STORAGE_KEY]: this.selectedSaveFolderValue })
+        .catch(() => {});
+      this.updateDriveSavePreview();
+    });
+    this.driveFoldersRefreshBtn.addEventListener('click', async () => {
+      await this.loadDriveFoldersForSaveModal(true);
+    });
+    this.driveNewFolderToggleBtn.addEventListener('click', () => {
+      this.toggleNewFolderRow();
+    });
+    this.driveNewFolderCancelBtn.addEventListener('click', () => {
+      this.hideNewFolderRow();
+    });
+    this.driveNewFolderInput.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void this.handleCreateDriveFolder();
+      } else if (e.key === 'Escape') {
+        e.stopPropagation();
+        this.hideNewFolderRow();
+      }
+    });
+    this.driveNewFolderCreateBtn.addEventListener('click', async () => {
+      await this.handleCreateDriveFolder();
+    });
+    this.driveSaveConfirmBtn.addEventListener('click', async () => {
+      await this.confirmSaveNewDriveNote();
+    });
+
+    this.driveOpenCloseBtn.addEventListener('click', () => this.closeDriveOpenModal());
+    this.driveOpenModal.addEventListener('click', (e: MouseEvent) => {
+      if (e.target === this.driveOpenModal) this.closeDriveOpenModal();
+    });
+    this.driveOpenRefreshBtn.addEventListener('click', async () => {
+      await this.refreshDriveOpenList();
+    });
+    this.driveOpenSearchInput.addEventListener('input', () => {
+      this.renderDriveOpenList();
+    });
+
+    this.unsavedLocalCloseBtn.addEventListener('click', () => this.closeUnsavedLocalModal());
+    this.unsavedLocalCancelBtn.addEventListener('click', () => this.closeUnsavedLocalModal());
+    this.unsavedLocalModal.addEventListener('click', (e: MouseEvent) => {
+      if (e.target === this.unsavedLocalModal) this.closeUnsavedLocalModal();
+    });
+    this.unsavedLocalDiscardBtn.addEventListener('click', async () => {
+      const action = this.pendingUnsavedAction;
+      this.closeUnsavedLocalModal();
+      if (action) {
+        await action();
+      }
+    });
+    this.unsavedLocalSaveBtn.addEventListener('click', () => {
+      const action = this.pendingUnsavedAction;
+      this.closeUnsavedLocalModal();
+      this.openDriveSaveModal(action || undefined);
+    });
+
     this.textarea.addEventListener('scroll', () => {
       this.highlightLayer.scrollTop = this.textarea.scrollTop;
       this.highlightLayer.scrollLeft = this.textarea.scrollLeft;
@@ -1106,8 +1404,31 @@ class SwiftJotPopup {
     });
 
     document.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && this.rewindDropdownMenu && !this.rewindDropdownMenu.classList.contains('hidden')) {
-        this.closeRewindDropdown();
+      if (e.key === 'Escape') {
+        if (!this.driveSaveModal.classList.contains('hidden')) {
+          this.closeDriveSaveModal();
+          return;
+        }
+        if (!this.driveOpenModal.classList.contains('hidden')) {
+          this.closeDriveOpenModal();
+          return;
+        }
+        if (!this.unsavedLocalModal.classList.contains('hidden')) {
+          this.closeUnsavedLocalModal();
+          return;
+        }
+        if (this.rewindDropdownMenu && !this.rewindDropdownMenu.classList.contains('hidden')) {
+          this.closeRewindDropdown();
+          return;
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          this.handleSaveAsDriveClick();
+        } else {
+          void this.handleSaveDriveClick();
+        }
         return;
       }
       if (e.altKey && (e.key === 't' || e.key === 'T')) {
@@ -2104,8 +2425,13 @@ class SwiftJotPopup {
     }
 
     this.saveTimeout = setTimeout(async () => {
+      this.saveTimeout = null;
       await this.saveNote(text);
     }, DEBOUNCE_DELAY_MS);
+
+    if (this.driveState.linkedFile) {
+      this.scheduleDriveAutoSave();
+    }
   }
 
   private syncHighlights(): void {
@@ -2443,11 +2769,863 @@ class SwiftJotPopup {
   private async saveNote(content: string): Promise<void> {
     try {
       await chrome.storage.local.set({ [STORAGE_KEY]: content });
-      this.setSaveStatus('Saved');
+      if (this.driveState.linkedFile) {
+        this.updateDriveUI();
+      } else {
+        this.setSaveStatus('Saved');
+      }
     } catch (error) {
       console.error('Failed to save note:', error);
       this.setSaveStatus('Error saving');
     }
+  }
+
+  private flushLocalSaveImmediately(): void {
+    if (this.saveTimeout) {
+      clearTimeout(this.saveTimeout);
+      this.saveTimeout = null;
+    }
+    try {
+      void chrome.storage.local.set({ [STORAGE_KEY]: this.textarea.value });
+    } catch {
+      // Ignore storage error during unload
+    }
+  }
+
+  private async loadDriveSyncState(): Promise<void> {
+    try {
+      const [state, prefData] = await Promise.all([
+        loadDriveState(),
+        chrome.storage.local.get([
+          PREFERRED_DRIVE_FORMAT_KEY,
+          DRIVE_LAST_FOLDER_STORAGE_KEY,
+        ]) as Promise<StorageData>,
+      ]);
+
+      const prefFmt = prefData?.[PREFERRED_DRIVE_FORMAT_KEY];
+      if (prefFmt === 'txt' || prefFmt === 'md') {
+        this.selectedSaveFormat = prefFmt;
+      }
+
+      const lastFolder = prefData?.[DRIVE_LAST_FOLDER_STORAGE_KEY];
+      if (typeof lastFolder === 'string') {
+        this.selectedSaveFolderValue = lastFolder;
+      }
+
+      if (state.linkedFile && state.lastSyncedContent !== null && this.textarea.value !== state.lastSyncedContent) {
+        state.dirty = true;
+      }
+      this.driveState = state;
+      this.updateDriveUI();
+    } catch (err) {
+      console.error('Failed to load Drive sync state:', err);
+    }
+  }
+
+  private isDriveDirty(): boolean {
+    if (!this.driveState.linkedFile) return false;
+    return this.driveState.dirty || this.textarea.value !== this.driveState.lastSyncedContent;
+  }
+
+  private updateDriveUI(): void {
+    const linked = this.driveState.linkedFile;
+    if (!linked) {
+      this.headerFileSep.classList.add('hidden');
+      this.driveFileIcon.classList.add('hidden');
+      this.driveFileTitleBtn.classList.add('hidden');
+      this.driveFileTitleBtn.textContent = '';
+      this.driveUnlinkedLabel.classList.remove('hidden');
+
+      this.saveDriveBtn.classList.remove('has-unsaved', 'is-synced');
+      this.saveDriveBtn.title = 'Save to Google Drive (Ctrl+S)';
+      this.saveDriveBtn.disabled = false;
+      return;
+    }
+
+    this.headerFileSep.classList.remove('hidden');
+    this.driveFileIcon.classList.remove('hidden', 'is-saving', 'is-dirty', 'is-error');
+    this.driveFileTitleBtn.classList.remove('hidden');
+    this.driveUnlinkedLabel.classList.add('hidden');
+    this.driveFileTitleBtn.textContent = linked.fileName;
+
+    const syncedTimeText = this.driveState.lastSyncedAt
+      ? ` · Last synced ${this.formatRelativeTime(this.driveState.lastSyncedAt)}`
+      : '';
+    this.driveFileTitleBtn.title = `${linked.fileName}${syncedTimeText} (click to open in Google Drive)`;
+
+    const dirty = this.isDriveDirty();
+    const offline = navigator.onLine === false;
+
+    this.saveDriveBtn.classList.remove('has-unsaved', 'is-synced');
+
+    if (this.isDriveSyncing) {
+      this.driveFileIcon.classList.add('is-saving');
+      this.saveDriveBtn.disabled = true;
+      this.setSaveStatus('Syncing...');
+    } else if (this.driveState.lastError && dirty) {
+      this.driveFileIcon.classList.add('is-error');
+      this.saveDriveBtn.classList.add('has-unsaved');
+      this.saveDriveBtn.disabled = false;
+      this.saveDriveBtn.title = `Save to Google Drive (${this.driveState.lastError})`;
+      this.setSaveStatus(offline ? 'Offline' : 'Sync error');
+    } else if (dirty) {
+      this.driveFileIcon.classList.add('is-dirty');
+      this.saveDriveBtn.classList.add('has-unsaved');
+      this.saveDriveBtn.disabled = false;
+      this.saveDriveBtn.title = 'Save unsaved changes to Google Drive (Ctrl+S)';
+      this.setSaveStatus(offline ? 'Offline' : 'Unsaved');
+    } else {
+      this.saveDriveBtn.classList.add('is-synced');
+      this.saveDriveBtn.disabled = false;
+      this.saveDriveBtn.title = 'Synced with Google Drive (click or Ctrl+S to save now)';
+      this.setSaveStatus('Drive saved');
+    }
+  }
+
+  private scheduleDriveAutoSave(): void {
+    if (!this.driveState.linkedFile) return;
+
+    const dirty = this.textarea.value !== this.driveState.lastSyncedContent;
+    this.driveState.dirty = dirty;
+    if (dirty) {
+      this.driveState.lastError = null;
+    }
+    void saveDriveState(this.driveState).catch(() => {});
+    this.updateDriveUI();
+
+    if (this.driveSaveTimeout) {
+      clearTimeout(this.driveSaveTimeout);
+      this.driveSaveTimeout = null;
+    }
+
+    if (!dirty) return;
+
+    this.driveSaveTimeout = setTimeout(() => {
+      this.driveSaveTimeout = null;
+      if (this.driveState.linkedFile && this.isDriveDirty()) {
+        void this.syncLinkedDriveNote({ interactive: false, silent: true });
+      }
+    }, DRIVE_AUTOSAVE_DEBOUNCE_MS);
+  }
+
+  private triggerBackgroundDriveFlush(): void {
+    const linked = this.driveState.linkedFile;
+    if (!linked || !this.isDriveDirty()) return;
+
+    if (this.driveSaveTimeout) {
+      clearTimeout(this.driveSaveTimeout);
+      this.driveSaveTimeout = null;
+    }
+
+    const content = this.textarea.value;
+    this.driveState.dirty = true;
+    try {
+      void saveDriveState(this.driveState);
+      chrome.runtime.sendMessage(
+        {
+          type: 'DRIVE_FLUSH_SAVE',
+          fileId: linked.fileId,
+          content,
+          mimeType: linked.mimeType,
+          interactive: false,
+        },
+        () => {
+          void chrome.runtime.lastError;
+        }
+      );
+    } catch {
+      // Ignore errors during popup teardown
+    }
+  }
+
+  private async syncLinkedDriveNote(options: {
+    interactive: boolean;
+    silent: boolean;
+    toastMessage?: string;
+  }): Promise<boolean> {
+    if (!this.driveState.linkedFile) {
+      return true;
+    }
+
+    if (this.driveSaveTimeout) {
+      clearTimeout(this.driveSaveTimeout);
+      this.driveSaveTimeout = null;
+    }
+
+    if (this.driveSyncInFlight) {
+      const firstOk = await this.driveSyncInFlight;
+      if (!firstOk) return false;
+      if (!this.driveState.linkedFile || !this.isDriveDirty()) {
+        return true;
+      }
+    }
+
+    const linked = this.driveState.linkedFile;
+    const contentToSave = this.textarea.value;
+
+    if (navigator.onLine === false) {
+      this.driveState.dirty = true;
+      this.driveState.lastError = 'Offline — will sync when reconnected';
+      await saveDriveState(this.driveState).catch(() => {});
+      this.updateDriveUI();
+      if (!options.silent) {
+        this.showToast('Offline — saved locally, will sync when online');
+      }
+      return false;
+    }
+
+    const runSync = async (): Promise<boolean> => {
+      this.isDriveSyncing = true;
+      this.updateDriveUI();
+      try {
+        await chrome.storage.local.set({ [STORAGE_KEY]: contentToSave });
+        await updateDriveNote(linked.fileId, contentToSave, linked.mimeType, options.interactive);
+
+        if (this.driveState.linkedFile?.fileId === linked.fileId) {
+          const currentText = this.textarea.value;
+          const stillDirty = currentText !== contentToSave;
+          this.driveState = {
+            ...this.driveState,
+            dirty: stillDirty,
+            lastSyncedContent: contentToSave,
+            lastSyncedAt: Date.now(),
+            lastError: null,
+          };
+          await saveDriveState(this.driveState);
+        }
+
+        this.isDriveSyncing = false;
+        this.updateDriveUI();
+
+        if (!options.silent) {
+          this.showToast(options.toastMessage || 'Saved to Google Drive');
+        }
+
+        // If the user kept typing while uploading, schedule another auto-save
+        if (this.driveState.linkedFile?.fileId === linked.fileId && this.driveState.dirty) {
+          this.scheduleDriveAutoSave();
+        }
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to save to Google Drive';
+        console.error('Google Drive sync failed:', err);
+        if (this.driveState.linkedFile?.fileId === linked.fileId) {
+          this.driveState = {
+            ...this.driveState,
+            dirty: true,
+            lastError: msg,
+          };
+          await saveDriveState(this.driveState).catch(() => {});
+        }
+        this.isDriveSyncing = false;
+        this.updateDriveUI();
+        if (!options.silent) {
+          this.showToast(msg);
+        }
+        return false;
+      } finally {
+        this.driveSyncInFlight = null;
+      }
+    };
+
+    this.driveSyncInFlight = runSync();
+    return this.driveSyncInFlight;
+  }
+
+  private async ensurePreviousLinkedNoteSaved(): Promise<boolean> {
+    if (!this.driveState.linkedFile) {
+      return true;
+    }
+    if (!this.isDriveDirty() && !this.driveSyncInFlight) {
+      return true;
+    }
+    const ok = await this.syncLinkedDriveNote({
+      interactive: true,
+      silent: false,
+      toastMessage: `Saved "${this.driveState.linkedFile.fileName}"`,
+    });
+    return ok;
+  }
+
+  private async handleSaveDriveClick(): Promise<void> {
+    this.flushLocalSaveImmediately();
+    if (this.driveState.linkedFile) {
+      await this.syncLinkedDriveNote({
+        interactive: true,
+        silent: false,
+        toastMessage: `Saved "${this.driveState.linkedFile.fileName}" to Drive`,
+      });
+      return;
+    }
+    this.openDriveSaveModal();
+  }
+
+  private handleSaveAsDriveClick(): void {
+    this.flushLocalSaveImmediately();
+    this.openDriveSaveModal(undefined, true);
+  }
+
+  private setSelectedSaveFormat(format: DriveFileFormat): void {
+    this.selectedSaveFormat = format;
+    const isMd = format === 'md';
+    this.formatMdBtn.classList.toggle('active', isMd);
+    this.formatMdBtn.setAttribute('aria-pressed', isMd ? 'true' : 'false');
+    this.formatTxtBtn.classList.toggle('active', !isMd);
+    this.formatTxtBtn.setAttribute('aria-pressed', !isMd ? 'true' : 'false');
+    this.updateDriveSavePreview();
+    void chrome.storage.local.set({ [PREFERRED_DRIVE_FORMAT_KEY]: format }).catch(() => {});
+  }
+
+  private getSelectedSaveFolderLabel(): string {
+    if (this.selectedSaveFolderValue === '') {
+      return 'My Drive';
+    }
+    if (this.selectedSaveFolderValue === DEFAULT_SWIFT_JOT_FOLDER_VALUE) {
+      return DRIVE_FOLDER_NAME;
+    }
+    const found = this.driveFoldersCache.find((f) => f.id === this.selectedSaveFolderValue);
+    return found ? found.displayPath : DRIVE_FOLDER_NAME;
+  }
+
+  private renderSaveFolderSelect(): void {
+    const select = this.driveSaveFolderSelect;
+    select.innerHTML = '';
+
+    const rootOpt = document.createElement('option');
+    rootOpt.value = '';
+    rootOpt.textContent = 'My Drive (Root)';
+    select.appendChild(rootOpt);
+
+    const hasSwiftJotFolder = this.driveFoldersCache.some(
+      (f) => f.name.toLowerCase() === DRIVE_FOLDER_NAME.toLowerCase()
+    );
+
+    if (!hasSwiftJotFolder) {
+      const defaultOpt = document.createElement('option');
+      defaultOpt.value = DEFAULT_SWIFT_JOT_FOLDER_VALUE;
+      defaultOpt.textContent = `${DRIVE_FOLDER_NAME} (default)`;
+      select.appendChild(defaultOpt);
+    }
+
+    for (const folder of this.driveFoldersCache) {
+      const opt = document.createElement('option');
+      opt.value = folder.id;
+      opt.textContent = folder.displayPath;
+      select.appendChild(opt);
+    }
+
+    // Resolve selection cleanly
+    const validValues = new Set(Array.from(select.options).map((o) => o.value));
+    if (validValues.has(this.selectedSaveFolderValue)) {
+      select.value = this.selectedSaveFolderValue;
+    } else {
+      const swiftJotFolder = this.driveFoldersCache.find(
+        (f) => f.name.toLowerCase() === DRIVE_FOLDER_NAME.toLowerCase()
+      );
+      if (swiftJotFolder) {
+        this.selectedSaveFolderValue = swiftJotFolder.id;
+        select.value = swiftJotFolder.id;
+      } else if (validValues.has(DEFAULT_SWIFT_JOT_FOLDER_VALUE)) {
+        this.selectedSaveFolderValue = DEFAULT_SWIFT_JOT_FOLDER_VALUE;
+        select.value = DEFAULT_SWIFT_JOT_FOLDER_VALUE;
+      } else {
+        this.selectedSaveFolderValue = '';
+        select.value = '';
+      }
+    }
+
+    this.updateDriveSavePreview();
+  }
+
+  private async loadDriveFoldersForSaveModal(interactive: boolean): Promise<void> {
+    if (navigator.onLine === false) return;
+    this.driveFoldersRefreshBtn.disabled = true;
+    try {
+      this.driveFoldersCache = await listDriveFolders(interactive);
+      this.renderSaveFolderSelect();
+    } catch (err) {
+      if (interactive) {
+        const msg = err instanceof Error ? err.message : 'Failed to load Drive folders.';
+        this.driveSaveError.textContent = msg;
+        this.driveSaveError.classList.remove('hidden');
+      }
+    } finally {
+      this.driveFoldersRefreshBtn.disabled = false;
+    }
+  }
+
+  private toggleNewFolderRow(): void {
+    const isHidden = this.driveNewFolderRow.classList.contains('hidden');
+    if (isHidden) {
+      this.driveNewFolderRow.classList.remove('hidden');
+      this.driveNewFolderInput.value = '';
+      this.driveNewFolderInput.placeholder =
+        this.selectedSaveFolderValue === ''
+          ? 'New folder in My Drive...'
+          : `New subfolder in ${this.getSelectedSaveFolderLabel()}...`;
+      this.driveNewFolderInput.focus();
+    } else {
+      this.hideNewFolderRow();
+    }
+  }
+
+  private hideNewFolderRow(): void {
+    this.driveNewFolderRow.classList.add('hidden');
+    this.driveNewFolderInput.value = '';
+  }
+
+  private async handleCreateDriveFolder(): Promise<void> {
+    const folderName = this.driveNewFolderInput.value.trim();
+    if (!folderName) {
+      this.driveSaveError.textContent = 'Please enter a folder name.';
+      this.driveSaveError.classList.remove('hidden');
+      this.driveNewFolderInput.focus();
+      return;
+    }
+
+    if (navigator.onLine === false) {
+      this.driveSaveError.textContent = 'You appear to be offline.';
+      this.driveSaveError.classList.remove('hidden');
+      return;
+    }
+
+    this.driveSaveError.classList.add('hidden');
+    this.driveNewFolderCreateBtn.disabled = true;
+    this.driveNewFolderCreateBtn.textContent = '...';
+
+    try {
+      let parentId: string | null = null;
+      if (this.selectedSaveFolderValue === DEFAULT_SWIFT_JOT_FOLDER_VALUE) {
+        parentId = await ensureSwiftJotFolder(true);
+      } else if (this.selectedSaveFolderValue) {
+        parentId = this.selectedSaveFolderValue;
+      }
+
+      const created = await createDriveFolder(folderName, parentId, true);
+      this.driveFoldersCache = await listDriveFolders(true).catch(() => [
+        ...this.driveFoldersCache,
+        created,
+      ]);
+      this.selectedSaveFolderValue = created.id;
+      await chrome.storage.local.set({ [DRIVE_LAST_FOLDER_STORAGE_KEY]: created.id });
+      this.renderSaveFolderSelect();
+      this.hideNewFolderRow();
+      this.showToast(`Created folder "${created.name}"`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create folder in Google Drive.';
+      this.driveSaveError.textContent = msg;
+      this.driveSaveError.classList.remove('hidden');
+    } finally {
+      this.driveNewFolderCreateBtn.disabled = false;
+      this.driveNewFolderCreateBtn.textContent = 'Create';
+    }
+  }
+
+  private updateDriveSavePreview(): void {
+    const normalized = normalizeDriveFileName(
+      this.driveSaveFilenameInput.value || 'Untitled Note',
+      this.selectedSaveFormat
+    );
+    const folderLabel = this.getSelectedSaveFolderLabel();
+    this.driveSavePreview.textContent = `Will save as ${folderLabel} / ${normalized}`;
+  }
+
+  private openDriveSaveModal(afterSaveAction?: () => Promise<void>, isSaveAs = false): void {
+    this.pendingActionAfterSave = afterSaveAction ?? null;
+    this.driveSaveModalTitle.textContent = isSaveAs ? 'Save As to Google Drive' : 'Save to Google Drive';
+    this.driveSaveError.classList.add('hidden');
+    this.driveSaveError.textContent = '';
+    this.driveSaveConfirmBtn.disabled = false;
+    this.driveSaveConfirmBtn.textContent = isSaveAs ? 'Save Copy' : 'Save to Drive';
+    this.hideNewFolderRow();
+
+    const linked = this.driveState.linkedFile;
+    if (isSaveAs && linked) {
+      const baseName = linked.fileName.replace(/\.(txt|md|markdown)$/i, '').trim();
+      this.driveSaveFilenameInput.value = baseName || suggestNoteFileName(this.textarea.value);
+      this.setSelectedSaveFormat(linked.format);
+    } else {
+      this.driveSaveFilenameInput.value = suggestNoteFileName(this.textarea.value);
+      this.setSelectedSaveFormat(this.selectedSaveFormat);
+    }
+
+    this.renderSaveFolderSelect();
+    this.driveSaveModal.classList.remove('hidden');
+
+    // Silently populate Drive folders if already authenticated
+    void this.loadDriveFoldersForSaveModal(false);
+
+    setTimeout(() => {
+      this.driveSaveFilenameInput.focus();
+      this.driveSaveFilenameInput.select();
+    }, 10);
+  }
+
+  private closeDriveSaveModal(): void {
+    this.hideNewFolderRow();
+    this.driveSaveModal.classList.add('hidden');
+    this.pendingActionAfterSave = null;
+    this.textarea.focus();
+  }
+
+  private async confirmSaveNewDriveNote(): Promise<void> {
+    const rawName = this.driveSaveFilenameInput.value.trim();
+    if (!rawName) {
+      this.driveSaveError.textContent = 'Please enter a file name.';
+      this.driveSaveError.classList.remove('hidden');
+      this.driveSaveFilenameInput.focus();
+      return;
+    }
+
+    if (navigator.onLine === false) {
+      this.driveSaveError.textContent = 'You appear to be offline. Connect to the internet to save to Google Drive.';
+      this.driveSaveError.classList.remove('hidden');
+      return;
+    }
+
+    this.driveSaveError.classList.add('hidden');
+    this.driveSaveConfirmBtn.disabled = true;
+    this.driveSaveConfirmBtn.textContent = 'Saving...';
+
+    try {
+      const content = this.textarea.value;
+      await chrome.storage.local.set({ [STORAGE_KEY]: content });
+
+      const folderVal = this.driveSaveFolderSelect.value;
+      this.selectedSaveFolderValue = folderVal;
+      const createOpts =
+        folderVal === DEFAULT_SWIFT_JOT_FOLDER_VALUE
+          ? { interactive: true }
+          : { folderId: folderVal || null, interactive: true };
+
+      const created = await createDriveNote(rawName, this.selectedSaveFormat, content, createOpts);
+
+      await chrome.storage.local.set({ [DRIVE_LAST_FOLDER_STORAGE_KEY]: folderVal });
+
+      this.driveState = {
+        linkedFile: created,
+        dirty: false,
+        lastSyncedContent: content,
+        lastSyncedAt: Date.now(),
+        lastError: null,
+      };
+      await saveDriveState(this.driveState);
+      this.updateDriveUI();
+
+      const afterAction = this.pendingActionAfterSave;
+      this.closeDriveSaveModal();
+      this.showToast(`Saved "${created.fileName}" to Drive`);
+
+      if (afterAction) {
+        await afterAction();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save note to Google Drive.';
+      console.error('Failed to create Drive note:', err);
+      this.driveSaveError.textContent = msg;
+      this.driveSaveError.classList.remove('hidden');
+      this.driveSaveConfirmBtn.disabled = false;
+      this.driveSaveConfirmBtn.textContent = 'Save to Drive';
+    }
+  }
+
+  private async handleNewNoteClick(): Promise<void> {
+    this.flushLocalSaveImmediately();
+
+    if (this.driveState.linkedFile) {
+      const saved = await this.ensurePreviousLinkedNoteSaved();
+      if (!saved) {
+        return;
+      }
+      await this.resetToNewLocalNote();
+      return;
+    }
+
+    if (this.textarea.value.trim().length > 0) {
+      this.openUnsavedLocalModal(
+        "Your current note hasn't been saved to Google Drive yet. Save it before starting a new note?",
+        async () => {
+          await this.resetToNewLocalNote();
+        }
+      );
+      return;
+    }
+
+    this.textarea.focus();
+    this.showToast('New note ready');
+  }
+
+  private async resetToNewLocalNote(): Promise<void> {
+    if (this.saveTimeout) {
+      clearTimeout(this.saveTimeout);
+      this.saveTimeout = null;
+    }
+    if (this.driveSaveTimeout) {
+      clearTimeout(this.driveSaveTimeout);
+      this.driveSaveTimeout = null;
+    }
+
+    this.driveState = createEmptyDriveState();
+    this.textarea.value = '';
+    this.updateCounters('');
+    this.syncHighlights();
+    this.hideQuickJump();
+
+    await chrome.storage.local.set({
+      [STORAGE_KEY]: '',
+      [DRIVE_STATE_STORAGE_KEY]: this.driveState,
+    });
+
+    this.updateDriveUI();
+    this.setSaveStatus('Saved');
+    this.textarea.focus();
+    this.showToast('New note created');
+  }
+
+  private openUnsavedLocalModal(message: string, onProceed: () => Promise<void>): void {
+    this.unsavedLocalMessage.textContent = message;
+    this.pendingUnsavedAction = onProceed;
+    this.unsavedLocalModal.classList.remove('hidden');
+  }
+
+  private closeUnsavedLocalModal(): void {
+    this.unsavedLocalModal.classList.add('hidden');
+    this.pendingUnsavedAction = null;
+  }
+
+  private async handleOpenDriveClick(): Promise<void> {
+    this.flushLocalSaveImmediately();
+
+    // Always save the previous linked Drive note before opening another note
+    if (this.driveState.linkedFile) {
+      const saved = await this.ensurePreviousLinkedNoteSaved();
+      if (!saved) {
+        return;
+      }
+    }
+
+    this.driveOpenSearchInput.value = '';
+    this.driveOpenModal.classList.remove('hidden');
+    await this.refreshDriveOpenList();
+    this.driveOpenSearchInput.focus();
+  }
+
+  private closeDriveOpenModal(): void {
+    this.driveOpenModal.classList.add('hidden');
+    this.textarea.focus();
+  }
+
+  private async refreshDriveOpenList(): Promise<void> {
+    this.driveOpenList.innerHTML = '';
+    this.driveOpenStatus.classList.remove('hidden', 'is-error');
+    this.driveOpenStatus.textContent = 'Loading .txt and .md notes from Google Drive...';
+    this.driveOpenRefreshBtn.disabled = true;
+
+    try {
+      const [files, folders] = await Promise.all([
+        listDriveNotes(true),
+        listDriveFolders(true).catch(() => this.driveFoldersCache),
+      ]);
+      this.driveFilesCache = files;
+      this.driveFoldersCache = folders;
+      this.renderDriveOpenList();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load files from Google Drive.';
+      console.error('Failed to list Drive notes:', err);
+      this.driveOpenStatus.classList.remove('hidden');
+      this.driveOpenStatus.classList.add('is-error');
+      this.driveOpenStatus.textContent = msg;
+    } finally {
+      this.driveOpenRefreshBtn.disabled = false;
+    }
+  }
+
+  private renderDriveOpenList(): void {
+    const folderPathById = new Map<string, string>();
+    for (const folder of this.driveFoldersCache) {
+      folderPathById.set(folder.id, folder.displayPath);
+    }
+
+    const getFolderPath = (file: DriveFileListItem): string => {
+      const parentId = file.parents?.[0];
+      return parentId ? folderPathById.get(parentId) || '' : '';
+    };
+
+    const query = this.driveOpenSearchInput.value.trim().toLowerCase();
+    const filtered = query
+      ? this.driveFilesCache.filter((f) => {
+          const folderPath = getFolderPath(f).toLowerCase();
+          return f.name.toLowerCase().includes(query) || folderPath.includes(query);
+        })
+      : this.driveFilesCache;
+
+    this.driveOpenList.innerHTML = '';
+
+    if (filtered.length === 0) {
+      this.driveOpenStatus.classList.remove('hidden', 'is-error');
+      this.driveOpenStatus.textContent = query
+        ? `No notes matching "${this.driveOpenSearchInput.value.trim()}".`
+        : 'No .txt or .md notes found in Google Drive yet. Click Save to store your first note.';
+      return;
+    }
+
+    this.driveOpenStatus.classList.add('hidden');
+    const currentId = this.driveState.linkedFile?.fileId;
+
+    for (const file of filtered) {
+      const folderPath = getFolderPath(file);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'drive-file-item' + (file.id === currentId ? ' is-current' : '');
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', file.id === currentId ? 'true' : 'false');
+      btn.title = folderPath ? `${folderPath} / ${file.name}` : file.name;
+
+      const left = document.createElement('div');
+      left.className = 'drive-file-item-left';
+
+      const fmt = detectFormatFromFile(file.name, file.mimeType);
+      const badge = document.createElement('span');
+      badge.className = `drive-file-badge badge-${fmt}`;
+      badge.textContent = fmt.toUpperCase();
+
+      const textWrap = document.createElement('div');
+      textWrap.className = 'drive-file-item-text';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'drive-file-item-name';
+      nameEl.textContent = file.name;
+      textWrap.appendChild(nameEl);
+
+      if (folderPath) {
+        const folderEl = document.createElement('span');
+        folderEl.className = 'drive-file-item-folder';
+        folderEl.textContent = folderPath;
+        textWrap.appendChild(folderEl);
+      }
+
+      left.appendChild(badge);
+      left.appendChild(textWrap);
+
+      const meta = document.createElement('span');
+      meta.className = 'drive-file-item-meta';
+      meta.textContent =
+        file.id === currentId
+          ? 'Open'
+          : file.modifiedTime
+            ? this.formatRelativeTime(Date.parse(file.modifiedTime))
+            : '';
+
+      btn.appendChild(left);
+      btn.appendChild(meta);
+
+      btn.addEventListener('click', () => {
+        void this.handleSelectDriveFile(file);
+      });
+
+      this.driveOpenList.appendChild(btn);
+    }
+  }
+
+  private async handleSelectDriveFile(file: DriveFileListItem): Promise<void> {
+    if (this.driveState.linkedFile?.fileId === file.id) {
+      this.closeDriveOpenModal();
+      return;
+    }
+
+    const performOpen = async () => {
+      if (this.driveState.linkedFile) {
+        const saved = await this.ensurePreviousLinkedNoteSaved();
+        if (!saved) {
+          return;
+        }
+      }
+
+      this.driveOpenStatus.classList.remove('hidden', 'is-error');
+      this.driveOpenStatus.textContent = `Opening "${file.name}"...`;
+      this.driveOpenList.innerHTML = '';
+
+      try {
+        const content = await downloadDriveNote(file.id, true);
+
+        if (this.saveTimeout) {
+          clearTimeout(this.saveTimeout);
+          this.saveTimeout = null;
+        }
+        if (this.driveSaveTimeout) {
+          clearTimeout(this.driveSaveTimeout);
+          this.driveSaveTimeout = null;
+        }
+
+        const format = detectFormatFromFile(file.name, file.mimeType);
+        const mimeType = file.mimeType || getMimeTypeForFormat(format);
+
+        this.textarea.value = content;
+        this.updateCounters(content);
+        this.syncHighlights();
+        this.checkCursorTimestamp();
+
+        this.driveState = {
+          linkedFile: {
+            fileId: file.id,
+            fileName: file.name,
+            format,
+            mimeType,
+            webViewLink: file.webViewLink,
+          },
+          dirty: false,
+          lastSyncedContent: content,
+          lastSyncedAt: Date.now(),
+          lastError: null,
+        };
+
+        await chrome.storage.local.set({
+          [STORAGE_KEY]: content,
+          [DRIVE_STATE_STORAGE_KEY]: this.driveState,
+        });
+
+        this.updateDriveUI();
+        this.closeDriveOpenModal();
+        this.showToast(`Opened "${file.name}"`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to open file from Google Drive.';
+        console.error('Failed to open Drive file:', err);
+        this.renderDriveOpenList();
+        this.driveOpenStatus.classList.remove('hidden');
+        this.driveOpenStatus.classList.add('is-error');
+        this.driveOpenStatus.textContent = msg;
+        this.showToast(msg);
+      }
+    };
+
+    if (!this.driveState.linkedFile && this.textarea.value.trim().length > 0) {
+      this.closeDriveOpenModal();
+      this.openUnsavedLocalModal(
+        `Your current local note hasn't been saved to Google Drive yet. Save it before opening "${file.name}"?`,
+        async () => {
+          this.driveOpenModal.classList.remove('hidden');
+          await performOpen();
+        }
+      );
+      return;
+    }
+
+    await performOpen();
+  }
+
+  private formatRelativeTime(timestampMs: number): string {
+    if (!Number.isFinite(timestampMs) || timestampMs <= 0) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
+    if (diffSec < 60) return 'just now';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHours = Math.floor(diffMin / 60);
+    if (diffHours < 24) return `${diffHours}h ago`;
+    const diffDays = Math.floor(diffHours / 24);
+    if (diffDays === 1) return 'Yesterday';
+    if (diffDays < 7) return `${diffDays}d ago`;
+    const d = new Date(timestampMs);
+    return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
   }
 
   private updateCounters(text: string): void {
@@ -2486,6 +3664,9 @@ class SwiftJotPopup {
     this.updateCounters('');
     this.syncHighlights();
     await this.saveNote('');
+    if (this.driveState.linkedFile) {
+      this.scheduleDriveAutoSave();
+    }
     this.showToast('Note cleared');
   }
 

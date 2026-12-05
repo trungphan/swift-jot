@@ -17,36 +17,26 @@
             </svg>
           </div>
           <span class="brand-title">Swift Jot</span>
+          <span id="header-file-sep" class="header-file-sep hidden" aria-hidden="true">/</span>
+          <span id="drive-file-icon" class="drive-file-icon hidden" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+            </svg>
+          </span>
+          <button
+            id="drive-file-title"
+            class="drive-file-title hidden"
+            type="button"
+            title="Open file in Google Drive"
+          ></button>
+          <span id="drive-unlinked-label" class="drive-unlinked-label"></span>
         </div>
         <div class="header-actions">
           <span id="save-status" class="status-indicator">Saved</span>
-          <button id="media-link-btn" class="icon-btn" title="Insert media link (Alt+M)" aria-label="Insert media link">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="3" width="20" height="18" rx="3" />
-              <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
-            </svg>
-          </button>
-          <button id="timestamp-btn" class="icon-btn" title="Insert media timestamp (Alt+T)" aria-label="Insert media timestamp">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <polyline points="12 6 12 12 16 14" />
-            </svg>
-          </button>
-          <button id="copy-btn" class="icon-btn" title="Copy to clipboard" aria-label="Copy note">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-            </svg>
-          </button>
-          <button id="clear-btn" class="icon-btn" title="Clear note" aria-label="Clear note">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="3 6 5 6 21 6" />
-              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-            </svg>
-          </button>
           <button
             id="window-state-btn"
             class="icon-btn"
+            type="button"
             title="Freely position window (click or drag title bar)"
             aria-label="Freely position window"
           >
@@ -63,6 +53,67 @@
           </button>
         </div>
       </header>
+
+      <div id="action-toolbar" class="action-toolbar" aria-label="Note and file actions">
+        <div class="toolbar-group">
+          <button id="new-note-btn" class="icon-btn" type="button" title="New note (not saved to Drive until you click Save)" aria-label="New note">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="12" y1="18" x2="12" y2="12" />
+              <line x1="9" y1="15" x2="15" y2="15" />
+            </svg>
+          </button>
+          <button id="open-drive-btn" class="icon-btn" type="button" title="Open .txt or .md note from Google Drive" aria-label="Open from Google Drive">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+          <button id="save-drive-btn" class="icon-btn drive-save-btn" type="button" title="Save to Google Drive (Ctrl+S)" aria-label="Save to Google Drive">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+              <polyline points="17 21 17 13 7 13 7 21" />
+              <polyline points="7 3 7 8 15 8" />
+            </svg>
+          </button>
+          <button id="save-as-drive-btn" class="icon-btn" type="button" title="Save As... to Google Drive (Ctrl+Shift+S)" aria-label="Save As to Google Drive">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v3" />
+              <polyline points="7 3 7 8 15 8" />
+              <path d="M16.5 14.5l3 3-5.5 5.5H11v-3l5.5-5.5z" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="toolbar-divider"></div>
+
+        <div class="toolbar-group">
+          <button id="media-link-btn" class="icon-btn" type="button" title="Insert media link (Alt+M)" aria-label="Insert media link">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="3" width="20" height="18" rx="3" />
+              <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+          <button id="timestamp-btn" class="icon-btn" type="button" title="Insert media timestamp (Alt+T)" aria-label="Insert media timestamp">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+          </button>
+          <button id="copy-btn" class="icon-btn" type="button" title="Copy to clipboard" aria-label="Copy note">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+          </button>
+          <button id="clear-btn" class="icon-btn" type="button" title="Clear note" aria-label="Clear note">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+          </button>
+        </div>
+      </div>
 
       <div id="timestamp-bar" class="timestamp-bar" aria-label="Advanced playback control">
         <div class="playback-controls-group">
@@ -179,6 +230,124 @@
           </svg>
         </button>
       </footer>
+
+      <!-- Save to Google Drive Modal -->
+      <div id="drive-save-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="drive-save-modal-title">
+        <div class="modal-card">
+          <div class="modal-header">
+            <span id="drive-save-modal-title" class="modal-title">Save to Google Drive</span>
+            <button id="drive-save-close" class="modal-close-btn" type="button" aria-label="Close">×</button>
+          </div>
+          <div class="modal-body">
+            <label class="modal-label" for="drive-save-filename">File name</label>
+            <input
+              id="drive-save-filename"
+              class="modal-input"
+              type="text"
+              placeholder="Enter note name..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <div class="format-picker" role="radiogroup" aria-label="File format">
+              <button id="format-md-btn" class="format-option active" type="button" data-format="md" aria-pressed="true">
+                <span class="format-ext">.md</span>
+                <span class="format-desc">Markdown</span>
+              </button>
+              <button id="format-txt-btn" class="format-option" type="button" data-format="txt" aria-pressed="false">
+                <span class="format-ext">.txt</span>
+                <span class="format-desc">Plain Text</span>
+              </button>
+            </div>
+            <div class="folder-picker-section">
+              <div class="folder-picker-header">
+                <label class="modal-label" for="drive-save-folder">Drive folder</label>
+                <div class="folder-picker-actions">
+                  <button id="drive-new-folder-toggle" class="modal-inline-link" type="button" title="Create a new subfolder inside the selected folder">+ New folder</button>
+                  <button id="drive-folders-refresh" class="modal-icon-btn" type="button" title="Refresh Drive folders" aria-label="Refresh Drive folders">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="23 4 23 10 17 10" />
+                      <polyline points="1 20 1 14 7 14" />
+                      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <select id="drive-save-folder" class="modal-select" aria-label="Google Drive destination folder">
+                <option value="">My Drive (Root)</option>
+              </select>
+              <div id="drive-new-folder-row" class="new-folder-row hidden">
+                <input
+                  id="drive-new-folder-input"
+                  class="modal-input new-folder-input"
+                  type="text"
+                  placeholder="New folder name..."
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button id="drive-new-folder-create" class="modal-btn modal-btn-primary new-folder-btn" type="button">Create</button>
+                <button id="drive-new-folder-cancel" class="modal-close-btn" type="button" aria-label="Cancel new folder">×</button>
+              </div>
+            </div>
+            <div id="drive-save-preview" class="modal-hint">Will save as Swift Jot / Untitled Note.md</div>
+            <div id="drive-save-error" class="modal-error hidden"></div>
+          </div>
+          <div class="modal-footer">
+            <button id="drive-save-cancel" class="modal-btn modal-btn-secondary" type="button">Cancel</button>
+            <button id="drive-save-confirm" class="modal-btn modal-btn-primary" type="button">Save to Drive</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Open from Google Drive Modal -->
+      <div id="drive-open-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="drive-open-modal-title">
+        <div class="modal-card modal-card-list">
+          <div class="modal-header">
+            <span id="drive-open-modal-title" class="modal-title">Open from Google Drive</span>
+            <div class="modal-header-actions">
+              <button id="drive-open-refresh" class="modal-icon-btn" type="button" title="Refresh Drive files" aria-label="Refresh Drive files">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="23 4 23 10 17 10" />
+                  <polyline points="1 20 1 14 7 14" />
+                  <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                </svg>
+              </button>
+              <button id="drive-open-close" class="modal-close-btn" type="button" aria-label="Close">×</button>
+            </div>
+          </div>
+          <div class="modal-body modal-body-list">
+            <input
+              id="drive-open-search"
+              class="modal-input modal-search"
+              type="text"
+              placeholder="Filter .txt or .md notes..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <div id="drive-open-status" class="modal-list-status hidden"></div>
+            <div id="drive-open-list" class="drive-file-list" role="listbox" aria-label="Google Drive notes"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Unsaved Local Note Confirmation Modal -->
+      <div id="unsaved-local-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="unsaved-local-title">
+        <div class="modal-card">
+          <div class="modal-header">
+            <span id="unsaved-local-title" class="modal-title">Unsaved Local Note</span>
+            <button id="unsaved-local-close" class="modal-close-btn" type="button" aria-label="Close">×</button>
+          </div>
+          <div class="modal-body">
+            <p id="unsaved-local-message" class="modal-text">
+              Your current note hasn't been saved to Google Drive yet. Would you like to save it first?
+            </p>
+          </div>
+          <div class="modal-footer modal-footer-wrap">
+            <button id="unsaved-local-cancel" class="modal-btn modal-btn-secondary" type="button">Cancel</button>
+            <button id="unsaved-local-discard" class="modal-btn modal-btn-danger" type="button">Discard</button>
+            <button id="unsaved-local-save" class="modal-btn modal-btn-primary" type="button">Save to Drive</button>
+          </div>
+        </div>
+      </div>
     </div>
     <script type="module" src="./popup.ts"></script>
   </body>

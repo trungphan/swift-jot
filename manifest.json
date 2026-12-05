@@ -1,8 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Swift Jot",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Fast, lightweight note-taking directly in your browser popup.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApdvzfXXyDbL7mYXjo1c3EPPJWik8goZQ+UVViMt9fK+tW9dUFj24B47XslBlbu86lfBrfv982xNPxF7a7uwysdLYGgRMmpG+uRrNW67MhUoEuEjmAntlpecaPY94wC25uJy2cs1ZM3QbcEYWcKmCpGoYRmGTCLGylFdp4Y8p7SsMdYut16j8Gf/umOH0E8le6PwK37N4DFA5pE2SHS+WpU0Jk+KyW2gFwaT+q4HbuBASnv4LJrVQG7cErCx1/3iPvoI1H6wkw1hsaOHYaJkEejFi41CQ1BIDn0masdZ6TL3tMEIqbnGPZw2HSjYtRHpe4Ea9HmpRz+JwzRmUTrKu1QIDAQAB",
+  "oauth2": {
+    "client_id": "800867625068-9ln3k3q01if94ku5arte4goq0va358e1.apps.googleusercontent.com",
+    "scopes": [
+      "https://www.googleapis.com/auth/drive.file"
+    ]
+  },
   "action": {
     "default_popup": "src/popup/popup.html",
     "default_title": "Swift Jot",
@@ -22,6 +29,7 @@
     "type": "module"
   },
   "permissions": [
+    "identity",
     "storage",
     "activeTab",
     "scripting",
