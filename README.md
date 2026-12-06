@@ -17,6 +17,26 @@ Built with **Vite**, **TypeScript**, and **npm** — zero heavy frameworks, ultr
 
 ---
 
+## Architecture & Key Technical Solutions
+
+A quick overview of the main design decisions to help navigate the codebase:
+
+- **Text Area with Highlighted Text** (`src/popup/popup.html`, `src/popup/popup.css`, `src/popup/popup.ts`):
+  Uses a transparent `<textarea>` (`color: transparent`, visible `caret-color`) stacked directly over a synchronized `<div class="highlight-layer">` that renders highlighted HTML (timestamps, media links, and Markdown headings/bold/code). Both layers must match in text rendering so the typing caret stays aligned with the visible text:
+  - Identical typography & layout (`font-family`, `font-size`, `font-weight: 400`, integer `line-height: 21px`, `padding`, `white-space: pre-wrap`, `word-break: break-word`, `font-kerning: none`, and `font-variant-ligatures: none`).
+  - Highlight styles never alter glyph advance widths (e.g., headings/bold use `text-shadow` instead of `font-weight: 700`, and inline code uses background/color instead of switching to a monospace font).
+  - A `ResizeObserver` + `syncHighlightGeometry()` locks `.highlight-layer`'s width/height to `textarea.clientWidth`/`clientHeight` (excluding any vertical scrollbar) and mirrors `scrollTop`/`scrollLeft`, preventing line-wrap drift when scrollbars appear or disappear.
+- **Snapped Popup vs. Detached Floating Window** (`src/popup/popup.ts`, `src/background/service-worker.ts`):
+  Supports both a standard toolbar popup and a freely-positioned floating window (`popup.html?mode=detached`). Detaching creates a `type: 'popup'` Chrome window and clears the action popup (`chrome.action.setPopup({ popup: '' })`) so clicking the toolbar icon focuses/reopens the floating window; snapping restores `default_popup`. Window bounds, mode, and note contents stay synced via `chrome.storage.local`.
+- **On-Demand Media Control & Extraction** (`src/shared/media.ts`, `src/popup/popup.ts`):
+  Uses on-demand `chrome.scripting.executeScript` (no persistent content scripts) to inspect `<video>`/`<audio>` elements and control playback (seek, rewind, play/pause, A-B loop). Includes visibility/active-element heuristics for YouTube Shorts (`ytd-reel-video-renderer[is-active]`, `#shorts-player`) and Facebook feeds/Reels, and formats local `file://` links as readable Unicode IRIs while keeping delimiter characters (`%20`, `%23`, `%3F`, `%25`) percent-encoded.
+- **Google Drive Sync & Background Flush** (`src/shared/drive.ts`, `src/background/service-worker.ts`, `src/popup/popup.ts`):
+  Authenticates via `chrome.identity.getAuthToken` with the narrow `drive.file` scope (retrying once on `401` after clearing cached tokens) and calls the Google Drive REST v3 API directly (100% MV3-compliant with zero remote scripts). Linked notes auto-save after a 2-second idle typing debounce, on editor blur, on network reconnect (`online`), and on explicit Save. Because closing a Chrome popup aborts in-page `fetch()` requests, window hide/unload (`visibilitychange`, `pagehide`, `beforeunload`) and `chrome.windows.onRemoved` delegate a `DRIVE_FLUSH_SAVE` message to the background service worker, backed by a periodic `chrome.alarms` retry for offline edits.
+- **Optional VS Code Companion Bridge** (`src/background/vscode-bridge.ts`):
+  Maintains a local-only WebSocket connection (`ws://127.0.0.1:17890/swift-jot`) from the MV3 service worker (with heartbeat + `chrome.alarms` reconnect) so `vscode-swift-jot` can list Chrome windows and invoke the same `src/shared/media.ts` operations remotely.
+
+---
+
 ## Development Setup
 
 ### 1. Install Dependencies
